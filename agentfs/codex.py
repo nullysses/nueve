@@ -100,6 +100,7 @@ class Codex:
             proc = subprocess.Popen([sys.executable, runner, *runner_args, *argv],
                                     cwd="/" if self.files else self.workdir, shell=False,
                                     pass_fds=(root_fd,) if self.files else (),
+                                    env={k: v for k, v in os.environ.items() if k != "AGENT9_BRAVE_API_KEY"},
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, start_new_session=True)
         except OSError as exc:

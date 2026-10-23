@@ -9,6 +9,7 @@ from .backends import Codex, Echo, Ollama
 from .ninep import serve
 from .protocol import Agent
 from .guestfiles import GuestFiles, GuestMountError
+from .web import WebTools
 
 
 def discover_model():
@@ -34,6 +35,9 @@ async def main():
                    help="Codex model (otherwise CLI default)")
     p.add_argument("--ollama-url", default=os.getenv("AGENT9_OLLAMA_URL", "http://127.0.0.1:11434"))
     p.add_argument("--timeout", type=float, default=120)
+    p.add_argument("--web-fetch", action="store_true", help="enable bounded public web fetching for Ollama")
+    p.add_argument("--web-search", choices=("brave",),
+                   help="enable Brave search and fetching for Ollama; requires AGENT9_BRAVE_API_KEY")
     p.add_argument("--guest-root", default=os.getenv("AGENT9_GUEST_ROOT"),
                    help="absolute host path of the writable 9P guest subtree")
     p.add_argument("--guest-path", default=os.getenv("AGENT9_GUEST_PATH"),
@@ -54,6 +58,9 @@ async def main():
             p.error(str(exc))
     try:
         backends = {}
+        if (args.web_fetch or args.web_search) and "ollama" not in [args.backend, *args.enable_backend]:
+            p.error("web tools require a registered Ollama backend")
+        web = WebTools(args.web_search, os.getenv("AGENT9_BRAVE_API_KEY")) if args.web_fetch or args.web_search else None
         for name in dict.fromkeys([args.backend, *args.enable_backend]):
             # Legacy --model belongs only to the default backend. Never pass
             # an Ollama identifier to Codex simply because both are registered.
@@ -66,7 +73,7 @@ async def main():
                 backends[name] = Echo()
             else:
                 backends[name] = Ollama(args.ollama_model or model or discover_model(),
-                                        args.ollama_url, args.timeout, files=files)
+                                        args.ollama_url, args.timeout, files=files, web=web)
         agent = Agent(timeout=args.timeout, backends=backends, default_backend=args.backend)
         server = await serve(agent, args.host, args.port)
         logging.warning("agent9 listening on %s:%s default=%s backends=%s",

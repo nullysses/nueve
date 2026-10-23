@@ -227,3 +227,77 @@ selection waits for abandoned workers and cleanup; reset does not undo guest
 file changes. Capabilities describe configuration rather than runtime health.
 No new web tools, documentation retrieval, streaming, write permissions, or
 packaging were added.
+
+## Milestone 3 — Qwen web tools and source attribution
+
+Automated checks use fake inference, mocked Brave responses and local HTTP/9P
+fixtures, with no public networking, search credentials or paid inference.
+`python3 -m unittest discover -s tests -v` passes **64 tests, no skips** on
+Debian outside the restrictive execution sandbox; `git diff --check` passes.
+The 19 new tests cover search fields/provider requests, host configuration and
+disabled defaults, HTTP/HTML/plain-text extraction, titles/final URLs, explicit
+truncation, body/header/output limits, gzip expansion, unsupported formats,
+verified TLS/SNI, DNS pinning and mixed/private answers, numeric aliases,
+redirect revalidation/limits, metadata destinations, worker timeout/reaping,
+credential redaction/isolation, citations available in tool messages, rejected
+unreturned/missing source URLs, page-driven guest mutation refusal, preserved
+file-only turns, a combined file/web call budget and deadline/capacity cleanup.
+All preceding mount-identity, deep 9P walk, backend-selection, history,
+bounded Codex execution and detached-process cleanup tests remain passing.
+
+Live validation was **fetch-only**, not a live search-provider test:
+
+* `ollama list` again returned `qwen3:4b-instruct-2507-q4_K_M`. Checking only
+  whether `AGENT9_BRAVE_API_KEY` was configured returned false; no credential
+  values were inspected or printed. Brave search therefore remains unvalidated
+  against the real provider. Missing configuration is an environmental limit,
+  separate from the mocked provider tests; no paid Codex inference was used.
+* Started one test server on `127.0.0.1:5646`, default Ollama with Codex also
+  registered, the existing verified guest mount, and `--web-fetch`. Existing
+  services on other ports and the guest export were left untouched. The native
+  rio client connected using `rc /n/nueve-setup/chat.rc tcp!10.0.2.2!5646`.
+  `/backend` showed `fetch: true`, `search: false`, and no search provider.
+* In rio, asked Qwen to fetch `https://www.python.org/downloads/`, identify the
+  stable version promoted there, cite the exact returned URL, disclose
+  truncation, and make no guest changes or claim to have searched. Host logs
+  confirmed a successful `web_fetch`. The final answer identified Python
+  3.15.1, cited the official URL, and explicitly reported `text_truncated: true`.
+  Nueve appended its source record labeling that URL as a fetched page.
+* Independently opened the cited
+  [official Python downloads page](https://www.python.org/downloads/) through
+  the separate browsing tool. It lists Python 3.15.1 dated October 21, 2026 at
+  the head of its release list and labels Python 3.15 as a bugfix release,
+  supporting the answer. A separate direct safe-worker fetch also found the
+  promoted download version. This verifies the cited claim, not every statement
+  the model might make from truncated evidence.
+
+The final rio answer included:
+
+```text
+Source: [Download Python | Python.org](https://www.python.org/downloads/)
+
+Retrieved sources cited in this answer (untrusted evidence):
+- https://www.python.org/downloads/ (fetched page)
+```
+
+Two live compatibility issues were found and fixed before the successful turn:
+the public site returned gzip despite `Accept-Encoding: identity`, and the
+initial larger extraction exceeded the installed model's default 4096-token
+context (Ollama reported 8927 input tokens). Gzip now has bounded decoding and
+an expansion-limit regression; extracted page text is capped at 8000 characters
+and web-enabled model requests explicitly request a 16384-token context. The
+server was reloaded and rio reconnected before the successful final turn.
+Web-disabled Ollama requests keep their prior options. These were implementation
+compatibility fixes; the missing Brave key remains an untested live dependency.
+
+The fetch-enabled server is left running on 5646 and rio is at `you>` using
+Ollama. No guest files were changed during this live web turn. A complete live
+search → fetch → answer validation still needs a host Brave subscription/key
+and `--web-search brave`; it was not simulated or claimed as completed.
+Codex native web search remains disabled and was not invoked for this milestone.
+
+Limitations are documented in README: static HTML/plain text only, bounded
+identity/gzip bodies, no authenticated browsing or scripts, possible context
+overflow on long research/history, structural citation checks rather than
+semantic verification, and separate user turns for guest writes after web use.
+There is no dedicated 9front documentation retrieval or packaging layer.

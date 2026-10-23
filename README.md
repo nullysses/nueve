@@ -89,7 +89,112 @@ Capabilities describe configured permissions and limits, not a health probe or
 guarantee that a model will invoke its tools. Model availability, authentication,
 mount failure, and inference errors still appear through the usual error path.
 Discovery exposes the intentional namespace aliases but no credentials or
-private endpoint/CLI configuration. Web tools and streaming remain future work.
+private endpoint/CLI configuration. Streaming remains future work.
+
+## Qwen web search and retrieval
+
+Web tools are **disabled by default**, configured only on Debian, and available
+only to the Ollama backend. The existing rio client and 9P protocol are unchanged.
+`/backend` shows their configured availability and limits. Codex native web search
+remains disabled, including when both backends share one server.
+
+The supported search provider is the
+[Brave Web Search API](https://api-dashboard.search.brave.com/app/documentation/web-search).
+It requires a host API key and a subscription with search access; provider usage
+and billing terms apply. Nueve uses its fixed HTTPS endpoint with the token in
+`X-Subscription-Token`, never a query parameter. Configure `AGENT9_BRAVE_API_KEY`
+in the server's private environment or service configuration. Do not put the
+key in rio, a prompt, a guest file, a command-line argument, or this repository.
+Example after setting that environment variable securely:
+
+```sh
+python3 -m agentfs --backend ollama --enable-backend codex --port 5646 \
+  --guest-root "$PWD/.runtime/guest" --guest-path /usr/glenda/nueve \
+  --web-search brave
+```
+
+`--web-search brave` enables both `web_search` and `web_fetch`. Missing key
+configuration fails startup with a clear error. For credential-free fetching
+alone, use `--web-fetch` instead; capabilities report `fetch: true`, `search:
+false`, and no search schema is offered. Omit both flags for no web access.
+Web flags require a registered Ollama backend. Existing single-backend startup
+and guest-file-only behavior remain unchanged.
+
+From rio, select Ollama (reset before switching an established conversation):
+
+```text
+/backend
+Search for the latest stable Python release using official sources, fetch a supporting page, and cite the source URLs. Report any retrieval limitations.
+```
+
+For fetch-only mode, supply a public page URL explicitly. Search returns
+structured titles, URLs and snippets marked `search_snippet`; these are not
+page reads. Fetch returns the final URL after redirects, a title when available,
+readable text marked `fetched_page`, and `truncated`, `response_truncated`, and
+`text_truncated` flags. The byte truncation flag covers either compressed or
+decoded body limits. Unsupported formats, HTTP/authentication failures, private
+destinations and timeouts return structured tool errors rather than a page.
+Credentials, provider response bodies on failure, and request headers are not
+returned or logged. Keys are not sent to fetched sites or inherited by Codex.
+
+Qwen is instructed to cite exact returned URLs inline, distinguish snippets
+from fetched content, fetch supporting evidence, and report failed/truncated or
+insufficient evidence honestly. Nueve rejects a final web answer that omits all
+successful source URLs or introduces an unreturned URL (failed fetch URLs may
+be mentioned in failure reports). It appends a bounded record of cited sources
+with fetched/snippet labels. This checks attribution, **not factual entailment**:
+read the sources and assess whether they support each claim. At most 16 cited
+sources appear in the appended record; additional entries are explicitly omitted.
+Tool transcripts stay within the turn; final answers and URLs remain in normal
+conversation history. Source records are not a persistent document cache.
+
+Pages, titles and snippets remain untrusted `tool` data and never become system
+instructions. After any web call, Nueve rejects `guest_write`, `guest_edit` and
+`guest_mkdir` for the rest of that turn, even if the model requests them in the
+same batch. Guest reads/listings may coexist with web tools; file-only turns
+retain all five original tools. To save research, ask for a separate explicit
+file-edit turn. Page text cannot grant file permissions, change the mapping,
+or bypass mount checks. This guard reduces direct page-driven mutations; it is
+not a proof that model reasoning or later answers are immune to prompt injection.
+
+Bounds per operation: 512 UTF-8 query bytes, 1–5 search results (default 3),
+2048 URL bytes, 3 fetch redirects, 512 KiB wire body and 512 KiB decoded body,
+8000 extracted text characters, 300 title characters, and 1500 snippet characters.
+Only HTTP/HTTPS on ports 80/443 is allowed. Hostnames resolve to at most 16
+addresses; all must be public, and connections pin a validated numeric address
+(at most four attempts). Every redirect is validated and resolved again;
+provider redirects are refused to avoid forwarding credentials. Local/private,
+link-local, reserved, multicast, metadata addresses and IPv6 tunnel/translation
+addresses are refused, including Azure's otherwise public-looking platform VIP
+`168.63.129.16`. Embedded URL credentials, cookies and environment proxies
+are unsupported. HTTPS uses normal certificate and hostname verification.
+
+Each operation runs in a private one-shot Python worker, without a shell. Its
+15-second hard deadline also bounds blocking DNS, TLS, slow headers and bodies;
+the deadline is shortened to the turn's remaining time. Timed-out workers are
+killed and reaped before capacity is released. Web and file calls share the
+existing 16-call / 9-model-reply budget, turn deadline, and global two-job pool.
+Cancellation still abandons results while work completes or reaches its bound.
+Worker output is capped at 128 KiB. Header lines/count are limited to 8192 bytes
+and 64 headers, with 32 KiB total accepted header content.
+
+The implementation uses the Python standard library and host CA/DNS support;
+no new guest dependency, browser binary, JavaScript execution or scraping SDK
+is required. It supports HTML/plain text, identity/gzip encoding, and common
+UTF-8/ASCII/Latin-1/Windows-1252 charsets. PDF, JSON page fetches, Brotli and
+other formats/encodings fail clearly. Extraction is simple static text, not a
+browser's article reader; cookie walls, anti-bot pages, navigation and missing
+script-rendered content can limit evidence. There is no robots.txt crawler or
+login support; use public pages you are permitted to retrieve.
+
+Web-enabled Ollama requests use `num_ctx=16384` and the same 1024 output-token
+bound. This increases memory use compared with a default 4K model context;
+see [Ollama context length](https://docs.ollama.com/context-length). Tool evidence
+is bounded but long histories or repeated pages can still exceed a model's
+context; use `/reset` and narrower questions. The existing 4 MiB encoded-context
+ceiling remains an additional bound. Web-disabled requests keep their previous
+options. Availability metadata describes configuration, not current Internet,
+subscription, model, or mount health.
 
 ## Writable guest workspace (Codex and Qwen)
 
@@ -301,8 +406,8 @@ working directory/configuration. Codex may inspect accessible host files and
 requires network access/authentication for inference; its own caches/auth state
 are separate from model command write permissions. Writable mode requires the
 explicit guest workspace configuration above. There is no sandbox-bypass option,
-and native web search stays disabled. Web tools and streaming remain outside
-this implementation.
+and native web search stays disabled. Qwen's optional host-side web tools do not
+enable Codex web tools. Streaming remains outside this implementation.
 
 Mount and run the same native client using the instructions below; the guest
 needs no Codex binary, credentials, Python, or protocol changes. After changing
@@ -432,6 +537,12 @@ output limits, and termination/reaping of children and detached grandchildren.
 Registry tests cover defaults, discovery, isolated histories, switching guards,
 reset-and-switch, metadata snapshots, host-only configuration, and global
 capacity retained across both backends after cancellation or deadlines.
+Web tests use mocked Brave responses and local HTTP fixtures without public
+networking, search credentials or paid inference. They cover pinned DNS/TLS,
+redirect restrictions, private destinations, formats, extraction/truncation,
+gzip expansion limits, worker cleanup, source attribution, shared budgets and
+coexistence with guest tools. See the validation record for the separate live
+fetch-only result and any environment-dependent search validation limits.
 Bridge tests use a strict local 9P peer to enforce the 16-element walk limit,
 including deep file operations, scoped roots, partial walks, and fid cleanup.
 Mounted integration tests additionally require `python3-fuse`, `fusermount3`,

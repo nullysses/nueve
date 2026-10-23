@@ -34,6 +34,10 @@ for the prototype and installation/testing; the new agent never reads rio text.
   stdout text. Read-only by default; workspace-write on the explicit guest mount.
 * `agentfs/guestfiles.py`: bounded descriptor-relative guest text operations and
   tool schemas shared with Ollama; host/guest mapping instructions for both models.
+* `agentfs/web.py`: optional host-side Brave search, public HTTP(S) retrieval,
+  readable text extraction, source attribution, and curated web capabilities.
+* `agentfs/_web_worker.py`: one-operation subprocess, containing all DNS/TLS/HTTP
+  and extraction work; the host adapter kills/reaps it at its hard deadline.
 * `tools/guest_mount.py`: optional unprivileged 9P-to-FUSE bridge using Debian's
   fuse-python bindings. A guest-initiated export avoids QEMU forwarding changes.
 * `agentfs/_codex_runner.py`: private per-invocation Linux supervisor; a child
@@ -135,3 +139,46 @@ reserves capacity synchronously across every registered backend. Reset, close,
 selection, and new conversations cannot release or bypass those reservations.
 Cancellation and deadlines retain their previous meaning. Capabilities describe
 configuration; they neither invoke models nor certify backend/mount health.
+
+## Optional Qwen web evidence
+
+The host opts in using `--web-search brave` (search plus fetch, private API key
+required) or `--web-fetch` (fetch only, no credentials). Only Ollama receives the
+web schemas. Capabilities/instructions report actual configured availability,
+provider name and bounds; keys never enter model messages, results, logs or
+metadata. Brave's endpoint is fixed, authenticated by an HTTPS header, with no
+provider redirects. The new token is stripped from child environments; the web
+worker receives it only over its private stdin. Codex's existing native web
+search setting remains disabled and its invocation/process cleanup is preserved.
+
+The Ollama loop dispatches web and guest tools under one deadline and one
+16-call/9-reply budget. Results are structured tool data, tagged as snippets or
+fetched pages, not promoted to system messages. A per-turn guard refuses guest
+mutations after a web call; guest reads still work and subsequent explicit
+file-only turns retain existing tools. Pinned mount identity, descriptor-relative
+access and Codex's private mount view are unchanged. No page can configure a
+backend or expand permissions.
+
+Transport validates HTTP/HTTPS URLs and public addresses, rejects credentials
+and private/local/reserved/tunnel destinations, connects to a validated numeric
+sockaddr, and uses the original hostname for Host/SNI/certificate verification.
+It uses no cookies, proxy environment or second connection-time DNS lookup.
+Redirects repeat the policy. A worker hard deadline contains blocking resolver
+and HTTP-header behavior; body bytes, gzip expansion, extracted text, results,
+redirects and output are separately bounded. Workers do not spawn commands or
+browser processes. Timeout cleanup occurs inside the existing backend job slot,
+so cancellation/reset/backend changes cannot bypass global capacity accounting.
+
+Only static HTML/plain text and identity/gzip bodies are supported. Extraction
+strips scripts/styles and common hidden/navigation elements without execution;
+truncation is explicit. Web-enabled model calls request a bounded 16K context to
+accommodate evidence, while ordinary Ollama options stay unchanged. Repeated
+pages/history may still exceed model context and report an error.
+
+Only successful retrieved URLs count as sources. Final web answers must include
+at least one of them and cannot introduce unreturned URLs; failed fetch URLs
+may be mentioned without counting as evidence. A bounded host-generated source
+record labels cited snippets versus fetched pages. This is provenance tracking,
+not semantic fact checking or complete prompt-injection resistance. No document
+cache, dedicated 9front documentation retriever, web UI, new guest protocol,
+streaming, or packaging layer is added.

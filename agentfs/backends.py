@@ -8,6 +8,9 @@ from typing import Protocol
 
 from .codex import Codex
 from .registry import guest_capabilities
+from .web import Sources
+
+WEB_CONTEXT_TOKENS = 16384
 
 
 class Backend(Protocol):
@@ -27,9 +30,10 @@ class Echo:
 class Ollama:
     backend_name = "ollama"
 
-    def __init__(self, model, url="http://127.0.0.1:11434", timeout=120, files=None):
+    def __init__(self, model, url="http://127.0.0.1:11434", timeout=120, files=None, web=None):
         self.model, self.url, self.timeout = model, url.rstrip("/"), timeout
         self.files = files
+        self.web = web
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def capabilities(self):
@@ -38,29 +42,39 @@ class Ollama:
         if self.files:
             limits.update(file_bytes=65536, directory_entries=128, path_components=32,
                           tool_calls=16, model_replies=9)
-        return {"kind": "ollama", "model": self.model, **guest_capabilities(self.files),
-                "permissions": {"file_tools": bool(self.files), "shell": False, "web": False},
+        if self.web:
+            limits.update(tool_calls=16, model_replies=9, requested_context_tokens=WEB_CONTEXT_TOKENS)
+        guest = guest_capabilities(self.files)
+        guest["operations"] += [s["function"]["name"] for s in self.web.schemas()] if self.web else []
+        return {"kind": "ollama", "model": self.model, **guest,
+                "web": self.web.capabilities() if self.web else {"fetch": False, "search": False, "search_provider": None},
+                "permissions": {"file_tools": bool(self.files), "shell": False, "web": bool(self.web)},
                 "limits": limits}
 
     def chat(self, messages):
         history = list(messages)
         instructions = (self.files.instructions() if self.files else
                         "You run on Debian, answering a 9front rio user through 9P. "
-                        "No filesystem or web tools are configured for this backend. "
+                        "No guest filesystem tools are configured for this backend. "
                         "You cannot inspect or modify guest files; do not pretend to perform operations.")
+        instructions += "\n" + (self.web.instructions() if self.web else
+                                  "Web access is disabled; no web_search or web_fetch tools are configured.")
         history.insert(0, {"role": "system", "content": instructions})
         deadline, calls = time.monotonic() + self.timeout, 0
+        sources, web_seen = Sources(), False
         for _ in range(9):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise RuntimeError("Ollama tool execution deadline exceeded")
             obj = self._request(history, remaining)
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Ollama tool execution deadline exceeded")
             message = obj.get("message")
             if not isinstance(message, dict) or obj.get("done") is not True:
                 raise RuntimeError("Ollama failure: incomplete or malformed model response")
             tool_calls = message.get("tool_calls")
             if tool_calls:
-                if not self.files or not isinstance(tool_calls, list) or calls + len(tool_calls) > 16:
+                if not (self.files or self.web) or not isinstance(tool_calls, list) or calls + len(tool_calls) > 16:
                     raise RuntimeError("Ollama tool calls unavailable, malformed, or over 16-call limit")
                 history.append({"role": "assistant", "content": message.get("content", ""),
                                 "tool_calls": tool_calls})
@@ -73,25 +87,46 @@ class Ollama:
                         function = call["function"]
                         if not isinstance(function["name"], str):
                             raise ValueError("tool name must be a string")
-                        name = function["name"]
-                        result = {"ok": True, "result": self.files.execute(name, function["arguments"])}
+                        requested = function["name"]
+                        if requested in ("web_fetch", "web_search"):
+                            name = requested
+                            if not self.web:
+                                raise ValueError("web access is disabled on the host")
+                            web_seen = True
+                            value = self.web.execute(name, function["arguments"], deadline)
+                            sources.record(value)
+                        elif requested in ("guest_list", "guest_read", "guest_write", "guest_edit", "guest_mkdir"):
+                            name = requested
+                            if not self.files:
+                                raise ValueError("guest file tools are not configured")
+                            if web_seen and name in ("guest_write", "guest_edit", "guest_mkdir"):
+                                raise ValueError("guest changes are blocked after web retrieval; request edits in a separate user turn")
+                            value = self.files.execute(name, function["arguments"])
+                        else:
+                            raise ValueError("unknown or unavailable tool")
+                        result = {"ok": True, "result": value}
                     except (KeyError, TypeError, ValueError, OSError) as exc:
+                        if name in ("web_fetch", "web_search"):
+                            sources.failure(name, function.get("arguments"))
                         result = {"ok": False, "error": str(exc)[:512]}
-                    logging.info("guest tool %s ok=%s", name, result["ok"])
+                    logging.info("agent tool %s ok=%s", name, result["ok"])
                     history.append({"role": "tool", "tool_name": name,
                                     "content": json.dumps(result, ensure_ascii=False)})
                 continue
             answer = message.get("content")
             if not isinstance(answer, str) or not answer.strip():
                 raise RuntimeError("Ollama failure: incomplete or empty model response")
-            return answer
+            return sources.attribute(answer)
         raise RuntimeError("Ollama tool round limit exceeded")
 
     def _request(self, messages, timeout):
         request = {"model": self.model, "messages": messages,
                    "stream": False, "options": {"num_predict": 1024}}
-        if self.files:
-            request["tools"] = self.files.schemas()
+        if self.web:
+            request["options"]["num_ctx"] = WEB_CONTEXT_TOKENS
+        tools = (self.files.schemas() if self.files else []) + (self.web.schemas() if self.web else [])
+        if tools:
+            request["tools"] = tools
         payload = json.dumps(request).encode()
         if len(payload) > 4 * 1024 * 1024:
             raise RuntimeError("Ollama conversation exceeds 4 MiB context limit")
