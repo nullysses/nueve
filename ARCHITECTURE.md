@@ -171,7 +171,9 @@ so cancellation/reset/backend changes cannot bypass global capacity accounting.
 
 Only static HTML/plain text and identity/gzip bodies are supported. Extraction
 strips scripts/styles and common hidden/navigation elements without execution;
-truncation is explicit. Web-enabled model calls request a bounded 16K context to
+scoped implied end tags prevent omitted closures from retaining hidden state
+or counting flat sibling lists as deep nesting. Truncation is explicit.
+Web-enabled model calls request a bounded 16K context to
 accommodate evidence, while ordinary Ollama options stay unchanged. Repeated
 pages/history may still exceed model context and report an error.
 

@@ -301,3 +301,25 @@ identity/gzip bodies, no authenticated browsing or scripts, possible context
 overflow on long research/history, structural citation checks rather than
 semantic verification, and separate user turns for guest writes after web use.
 There is no dedicated 9front documentation retrieval or packaging layer.
+
+## Review fix — HTML optional closing tags
+
+The extractor now applies scoped implied closures before computing inherited
+visibility, following the relevant
+[HTML optional-tag rules](https://html.spec.whatwg.org/multipage/syntax.html#optional-tags).
+An omitted head end tag no longer suppresses body text (including omitted body
+start tags), a hidden list item no longer hides its siblings, and a flat list
+of 130 items with omitted `</li>` tags no longer exceeds the nesting bound.
+Related paragraph, definition-list, select, ruby and table closures are covered.
+Nested-container tests ensure hidden ancestors stay hidden, and truly nested
+129-element markup still fails the original depth limit. This remains a bounded
+static extractor, not a complete browser HTML tree builder.
+
+Added three checked-in HTML fixtures, exercised through the local HTTP fetch
+transport, and four direct parser tests with related cases. Automated check:
+`python3 -m unittest discover -s tests -v` — **69 tests pass, no skips** on this
+Debian host, including the four FUSE tests. `git diff --check` passes. The
+reviewer's separate environment denied FUSE mounting during setup; that result
+is an environmental restriction, not evidence of an extractor failure. No
+live inference, rio interaction or live Brave search was repeated for this fix.
+Running services and guest files were left untouched.

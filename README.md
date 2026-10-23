@@ -183,7 +183,10 @@ no new guest dependency, browser binary, JavaScript execution or scraping SDK
 is required. It supports HTML/plain text, identity/gzip encoding, and common
 UTF-8/ASCII/Latin-1/Windows-1252 charsets. PDF, JSON page fetches, Brotli and
 other formats/encodings fail clearly. Extraction is simple static text, not a
-browser's article reader; cookie walls, anti-bot pages, navigation and missing
+browser's article reader. Scoped implied-closing rules handle omitted head,
+paragraph, list, definition, select, ruby and table end tags while preserving
+hidden ancestors and the 128-level limit on real nesting; this is not a full
+browser HTML tree builder. Cookie walls, anti-bot pages, navigation and missing
 script-rendered content can limit evidence. There is no robots.txt crawler or
 login support; use public pages you are permitted to retrieve.
 

@@ -207,12 +207,61 @@ class ReadableHTML(HTMLParser):
     hidden = {"script", "style", "noscript", "template", "iframe", "object", "svg", "canvas", "nav", "footer"}
     void = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
     blocks = {"p", "div", "article", "main", "section", "li", "br", "h1", "h2", "h3", "h4", "tr", "hr"}
+    blocks |= {"ul", "ol", "dl", "dt", "dd", "table", "caption", "td", "th", "option", "optgroup"}
+    head_content = {"base", "basefont", "bgsound", "link", "meta", "title", "noscript", "noframes", "style", "script", "template", "head", "html"}
+    p_breakers = {"address", "article", "aside", "blockquote", "details", "dialog", "div", "dl", "fieldset",
+                  "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6",
+                  "header", "hgroup", "hr", "main", "menu", "nav", "ol", "p", "pre", "search",
+                  "section", "table", "ul", "li", "dd", "dt"}
+    scope = {"html", "table", "td", "th", "caption", "applet", "object", "marquee", "template"}
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.stack, self.text, self.title = [], [], []
 
+    def _close_in_scope(self, tags, boundaries):
+        """Pop an implied end tag and its children, within the owning container.
+
+        Scope boundaries keep a nested list/table from closing an outer item
+        and keep inherited hidden state attached to its actual ancestor.
+        """
+        for i in range(len(self.stack) - 1, -1, -1):
+            name = self.stack[i][0]
+            if name in tags:
+                del self.stack[i:]
+                return
+            if name in boundaries:
+                return
+
+    def _implied_start(self, tag):
+        # HTML's in-head fallback closes head and reprocesses body content.
+        # Do not apply this inside title, script, template, etc.
+        if self.stack and self.stack[-1][0] == "head" and tag not in self.head_content:
+            self.stack.pop()
+        if tag in self.p_breakers:
+            self._close_in_scope({"p"}, self.scope | {"button"})
+        if tag == "li":
+            self._close_in_scope({"li"}, self.scope | {"ul", "ol", "menu"})
+        elif tag in ("dt", "dd"):
+            self._close_in_scope({"dt", "dd"}, self.scope | {"dl"})
+        elif tag in ("option", "optgroup"):
+            self._close_in_scope({"option"}, {"html", "select", "datalist", "optgroup", "template"})
+            if tag == "optgroup":
+                self._close_in_scope({"optgroup"}, {"html", "select", "datalist", "template"})
+        elif tag in ("rb", "rt", "rp", "rtc"):
+            self._close_in_scope({"rb", "rt", "rp"}, self.scope | {"ruby", "rtc"})
+            if tag in ("rb", "rtc"):
+                self._close_in_scope({"rtc"}, self.scope | {"ruby"})
+        elif tag in ("td", "th", "tr", "thead", "tbody", "tfoot", "colgroup", "caption"):
+            self._close_in_scope({"td", "th"}, {"html", "tr", "table", "template"})
+            if tag not in ("td", "th"):
+                self._close_in_scope({"tr"}, {"html", "table", "thead", "tbody", "tfoot", "template"})
+                self._close_in_scope({"colgroup"}, {"html", "table", "template"})
+            if tag in ("thead", "tbody", "tfoot", "colgroup", "caption"):
+                self._close_in_scope({"thead", "tbody", "tfoot"}, {"html", "table", "template"})
+
     def handle_starttag(self, tag, attrs):
+        self._implied_start(tag)
         attrs = dict(attrs)
         blocked = bool(self.stack and self.stack[-1][1]) or tag in self.hidden or "hidden" in attrs or attrs.get("aria-hidden") == "true"
         if not blocked and tag in self.blocks:
@@ -236,6 +285,8 @@ class ReadableHTML(HTMLParser):
             self.text.append("\n")
 
     def handle_data(self, text):
+        if self.stack and self.stack[-1][0] == "head" and text.strip("\t\n\f\r "):
+            self.stack.pop()  # omitted head/body tags followed by body text
         if self.stack and self.stack[-1][1]:
             return
         tags = [tag for tag, _ in self.stack]

@@ -36,6 +36,45 @@ def deadline():
     return time.monotonic() + 2
 
 
+class ReadableHTMLTests(unittest.TestCase):
+    def extract(self, html):
+        return web.readable(html.encode(), "text/html")[0]
+
+    def test_omitted_head_and_body_tags_with_text_or_element_content(self):
+        for tail in ("<p>Visible</p>", "Visible"):
+            with self.subTest(tail=tail):
+                text, title, cut = web.readable(("<head><title>Title</title>" + tail).encode(), "text/html")
+                self.assertEqual((text, title, cut), ("Visible", "Title", False))
+
+    def test_implied_sibling_end_tags_restore_visibility(self):
+        for html in ("<p hidden>secret<p>visible", "<p hidden>secret<div>visible</div>",
+                     "<dl><dt hidden>secret<dd>visible</dl>",
+                     "<select><option hidden>secret<option>visible</select>",
+                     "<select><optgroup hidden><option>secret<optgroup><option>visible</select>",
+                     "<table><tr><td hidden>secret<td>visible</table>",
+                     "<table><tr hidden><td>secret<tr><td>visible</table>",
+                     "<table><tbody hidden><tr><td>secret<tbody><tr><td>visible</table>",
+                     "<table><colgroup hidden><col><tr><td>visible</table>",
+                     "<table><colgroup hidden><col><caption>visible</caption></table>",
+                     "<ruby><rt hidden>secret<rt>visible</ruby>",
+                     "<ruby><rtc hidden><rt>secret<rtc><rt>visible</ruby>",
+                     "<ruby><rtc hidden><rt>secret<rb>visible</ruby>"):
+            with self.subTest(html=html):
+                self.assertEqual(self.extract(html), "visible")
+
+    def test_nested_containers_preserve_hidden_ancestors(self):
+        for html in ("<ul><li hidden>secret<ul><li>secret<li>secret</ul><li>visible</ul>",
+                     "<div hidden><ul><li>secret<li>secret</ul></div><p>visible</p>",
+                     "<table><tr><td hidden>secret<table><tr><td>secret<td>secret</table><td>visible</table>",
+                     "<template><head><p>secret</template><p>visible</p>"):
+            with self.subTest(html=html):
+                self.assertEqual(self.extract(html), "visible")
+
+    def test_real_nesting_limit_is_still_enforced(self):
+        with self.assertRaisesRegex(web.WebError, "nesting exceeds 128"):
+            self.extract("<div>" * 129 + "deep")
+
+
 class DestinationTests(unittest.TestCase):
     def test_schemes_credentials_controls_ports_and_local_destinations(self):
         for url in ("file:///etc/passwd", "ftp://example.com", "https://u:p@example.com", "http://@example.com",
@@ -96,6 +135,9 @@ class HTTPFixtureTests(unittest.TestCase):
                     body = (b"<html><head><title>Current &amp; readable</title><script>steal()</script></head>"
                             b"<body><nav>menu</nav><p>Supported <b>fact</b>.</p><p hidden>hidden</p>"
                             b"<script>guest_write('injected')</script><style>bad</style></body></html>")
+                elif route in ("/omitted-head", "/hidden-list-item", "/flat-list"):
+                    kind = "text/html"
+                    body = (Path(__file__).parent / "fixtures" / "html" / (route[1:] + ".html")).read_bytes()
                 elif route in ("/redirect", "/loop", "/private", "/creds", "/rebind"):
                     status, headers = 302, {"Location": {"/redirect": "/html", "/loop": "/loop",
                         "/private": "http://169.254.169.254/latest/meta-data/",
@@ -185,6 +227,15 @@ class HTTPFixtureTests(unittest.TestCase):
         with self.assertRaisesRegex(web.WebError, "credentials were not forwarded"):
             web.request("http://example.com/redirect", deadline(), {"X-Subscription-Token": "SECRET"}, provider=True)
         self.assertEqual(self.connections.call_count, 1)
+
+    def test_optional_end_tags_through_fetch_transport(self):
+        head = web.fetch("http://example.com/omitted-head", deadline())
+        self.assertEqual((head["title"], head["text"]), ("Optional head", "Visible body."))
+        items = web.fetch("http://example.com/hidden-list-item", deadline())
+        self.assertEqual(items["text"].splitlines(), ["Visible item", "Another visible item"])
+        flat = web.fetch("http://example.com/flat-list", deadline())
+        self.assertEqual([line for line in flat["text"].splitlines() if line], [f"Item {i}" for i in range(1, 131)])
+        self.assertFalse(flat["truncated"])
 
     def test_size_truncation_formats_encoding_errors_and_deadline(self):
         large = web.fetch("http://example.com/huge", deadline())
