@@ -44,6 +44,7 @@ class Codex:
         if self.files:
             limits.update(file_bytes=65536, directory_entries=128)
         return {"kind": "codex", "model": self.model,
+                "windows": {"configured": False},
                 "model_source": "configured" if self.model else "CLI default (not discovered)",
                 **guest_capabilities(self.files, native=True),
                 "host_operations": ["native read-only tools"] if not self.files else ["native tools"],
@@ -64,7 +65,8 @@ class Codex:
                        f"You run on Debian in {self.workdir}, answering a 9front rio user through 9P. "
                        "Your native file tools are read-only. No guest subtree is configured; "
                        "do not claim you can inspect or edit the guest filesystem.")
-        prompt = (environment + "\nAnswer the latest user message in the following Nueve conversation. "
+        prompt = (environment + "\nNo rio window-control tool is available to this Codex adapter; do not claim to open guest windows. "
+                  "\nAnswer the latest user message in the following Nueve conversation. "
                   "Use earlier messages as conversation context. Return only your final "
                   "answer to the user.\nConversation (JSON):\n"
                   + json.dumps(messages, ensure_ascii=False)).encode("utf-8")

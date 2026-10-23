@@ -4,6 +4,7 @@ import time
 from dataclasses import dataclass, field
 
 from .registry import BackendRegistry
+from .windows import WindowBroker, current_window
 
 MAX_REQUEST = 16384
 MAX_RESPONSE = 262144
@@ -24,11 +25,12 @@ class Session:
     touched: float = field(default_factory=time.monotonic)
     writer: object = None
     jobs: set = field(default_factory=set)
+    windows: object = None
 
 
 class Agent:
     def __init__(self, backend=None, timeout=120, max_sessions=64, max_jobs=2, ttl=1800,
-                 backends=None, default_backend=None):
+                 backends=None, default_backend=None, enable_windows=False):
         if backends is None:
             if backend is None:
                 raise ValueError("a backend is required")
@@ -40,6 +42,7 @@ class Agent:
         self.sessions = {}
         self.next_id = 1
         self.jobs = set()
+        self.windows = WindowBroker() if enable_windows else None
 
     @property
     def backend(self):
@@ -66,6 +69,8 @@ class Agent:
                               "history_pairs": 10, "timeout_seconds": self.timeout,
                               "global_jobs": self.max_jobs, "conversations": self.max_sessions}
         result["cancellation"] = "abandons result; capacity reserved until worker and cleanup finish"
+        if "windows" in result:
+            result["windows"]["executor_connected"] = bool(s.windows and s.windows.owner is not None)
         return result
 
     def reset(self, s):
@@ -83,6 +88,8 @@ class Agent:
         if len(self.sessions) >= self.max_sessions:
             raise ValueError("conversation limit reached; close an unused conversation")
         s = Session(self.next_id, backend=self.registry.default)
+        if self.windows:
+            s.windows = self.windows.channel()
         self.next_id += 1
         self.sessions[s.id] = s
         return s
@@ -123,7 +130,11 @@ class Agent:
         messages = s.history + [{"role": "user", "content": prompt}]
         # Reserve capacity synchronously, before another submit can race us.
         backend = self.registry.get(s.backend)
-        job = asyncio.create_task(asyncio.to_thread(backend.chat, messages))
+        token = current_window.set((s.windows, asyncio.get_running_loop()) if s.windows else None)
+        try:
+            job = asyncio.create_task(asyncio.to_thread(backend.chat, messages))
+        finally:
+            current_window.reset(token)
         self.jobs.add(job)
         s.jobs.add(job)
         job.add_done_callback(self.jobs.discard)
@@ -163,6 +174,8 @@ class Agent:
 
     def close(self, s):
         self.cancel(s)
+        if s.windows:
+            s.windows.close()
         self.sessions.pop(s.id, None)
 
     async def result(self, s):

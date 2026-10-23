@@ -30,10 +30,11 @@ class Echo:
 class Ollama:
     backend_name = "ollama"
 
-    def __init__(self, model, url="http://127.0.0.1:11434", timeout=120, files=None, web=None):
+    def __init__(self, model, url="http://127.0.0.1:11434", timeout=120, files=None, web=None, windows=None):
         self.model, self.url, self.timeout = model, url.rstrip("/"), timeout
         self.files = files
         self.web = web
+        self.windows = windows
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def capabilities(self):
@@ -44,10 +45,14 @@ class Ollama:
                           tool_calls=16, model_replies=9)
         if self.web:
             limits.update(tool_calls=16, model_replies=9, requested_context_tokens=WEB_CONTEXT_TOKENS)
+        if self.windows:
+            limits.update(tool_calls=16, model_replies=9)
         guest = guest_capabilities(self.files)
         guest["operations"] += [s["function"]["name"] for s in self.web.schemas()] if self.web else []
+        guest["operations"] += [s["function"]["name"] for s in self.windows.schemas()] if self.windows else []
         return {"kind": "ollama", "model": self.model, **guest,
                 "web": self.web.capabilities() if self.web else {"fetch": False, "search": False, "search_provider": None},
+                "windows": self.windows.capabilities() if self.windows else {"configured": False},
                 "permissions": {"file_tools": bool(self.files), "shell": False, "web": bool(self.web)},
                 "limits": limits}
 
@@ -59,6 +64,7 @@ class Ollama:
                         "You cannot inspect or modify guest files; do not pretend to perform operations.")
         instructions += "\n" + (self.web.instructions() if self.web else
                                   "Web access is disabled; no web_search or web_fetch tools are configured.")
+        instructions += "\n" + (self.windows.instructions() if self.windows else "Guest window tools are disabled.")
         history.insert(0, {"role": "system", "content": instructions})
         deadline, calls = time.monotonic() + self.timeout, 0
         sources, web_seen = Sources(), False
@@ -74,7 +80,7 @@ class Ollama:
                 raise RuntimeError("Ollama failure: incomplete or malformed model response")
             tool_calls = message.get("tool_calls")
             if tool_calls:
-                if not (self.files or self.web) or not isinstance(tool_calls, list) or calls + len(tool_calls) > 16:
+                if not (self.files or self.web or self.windows) or not isinstance(tool_calls, list) or calls + len(tool_calls) > 16:
                     raise RuntimeError("Ollama tool calls unavailable, malformed, or over 16-call limit")
                 history.append({"role": "assistant", "content": message.get("content", ""),
                                 "tool_calls": tool_calls})
@@ -95,6 +101,13 @@ class Ollama:
                             web_seen = True
                             value = self.web.execute(name, function["arguments"], deadline)
                             sources.record(value)
+                        elif requested in ("window_open", "window_show_file"):
+                            name = requested
+                            if not self.windows:
+                                raise ValueError("window tools are disabled on the host")
+                            if web_seen:
+                                raise ValueError("window operations are blocked after web retrieval; request in a separate user turn")
+                            value = self.windows.execute(name, function["arguments"], deadline)
                         elif requested in ("guest_list", "guest_read", "guest_write", "guest_edit", "guest_mkdir"):
                             name = requested
                             if not self.files:
@@ -124,7 +137,8 @@ class Ollama:
                    "stream": False, "options": {"num_predict": 1024}}
         if self.web:
             request["options"]["num_ctx"] = WEB_CONTEXT_TOKENS
-        tools = (self.files.schemas() if self.files else []) + (self.web.schemas() if self.web else [])
+        tools = ((self.files.schemas() if self.files else []) + (self.web.schemas() if self.web else [])
+                 + (self.windows.schemas() if self.windows else []))
         if tools:
             request["tools"] = tools
         payload = json.dumps(request).encode()

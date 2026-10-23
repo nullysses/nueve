@@ -1,5 +1,27 @@
 # Architecture
 
+## Development session startup
+
+`tools.session` is a foreground host supervisor. It serializes startup with a
+file lock, starts owned services under the existing private child subreaper,
+and uses bounded readiness checks. It never probes the bridge's one-shot
+listener by connecting to it. A verified guest mount gates combined-backend
+startup. Existing VMs and matching setup services can be reused; unrelated
+listeners and stale mounts require explicit recovery. Cleanup leaves QEMU
+running and stops only owned host processes.
+
+The fixed `start.rc` setup asset installs a persistent guest launcher, restores
+guest networking and the scoped exports, waits for the combined service and
+launches the native client. The first guest command is manual; no login or boot
+profile is changed. The added installation asset uses a distinct QID from the
+backend-discovery file.
+
+The optional `listen1` window export redirects stderr to the guest's
+`/tmp/nueve-export.log`; its per-connection diagnostics must not share the chat
+console. This export and the writable workspace bridge remain independent of
+the native chat client's lifetime. Launcher installation restores owner write
+permission before replacing a previously installed read-only copy.
+
 ## Inspected baseline (2026-10-22)
 
 The repository initially contained only `agent9.py` and an empty editor backup.
@@ -48,7 +70,7 @@ for the prototype and installation/testing; the new agent never reads rio text.
 
 No HTTP client, Python runtime, or model is installed in the guest. Model output
 is displayed as text and is never interpreted as a command. The filesystem
-exports only agent files and three fixed installation assets, never a host path or
+exports only agent files and fixed installation assets, never a host path or
 shell endpoint. Loopback binding is intentional: this initial unauthenticated
 service is for this local QEMU guest, not a multi-user or public network service.
 
@@ -140,6 +162,60 @@ selection, and new conversations cannot release or bypass those reservations.
 Cancellation and deadlines retain their previous meaning. Capabilities describe
 configuration; they neither invoke models nor certify backend/mount health.
 
+## Native rio executor
+
+`--windows` configures `WindowTools` on Ollama and a shared `WindowBroker` on
+Agent. `tools.session` enables it for the combined service. Each conversation
+has its own channel; the native client opens `/<id>/windows` ORDWR exclusively,
+then forks `guest/windows.c` in the client's existing rio namespace. Inference
+and its blocking response read remain in the parent. No model sees an executable,
+mount target, shell argument, rio service path, or general command endpoint.
+Codex advertises window tools as unavailable; adding a second CLI-specific
+command protocol was deliberately avoided.
+
+The 9P file uses an exclusive open fid as executor lease. Reads snapshot one
+request, supporting ordinary byte offsets; after an acknowledged operation the
+executor seeks to zero to wait for the next request. A packet has a 128-byte
+space-padded ASCII header `v1 TOKEN open|show WIDTH HEIGHT TEXT_BYTES` followed by
+exactly that many UTF-8 bytes (at most 65536). Width/height zero select rio's
+defaults. Tokens are fresh 128-bit random identifiers. The executor writes one
+bounded acknowledgment at offset zero: `TOKEN ok WINDOW_ID` or
+`TOKEN error DIAGNOSTIC` (at most 512 bytes). Wrong tokens, offsets, duplicate
+acks and invalid IDs are rejected. All request/response framing stays within 9P.
+Existing conversation qids retain their assignments; the added control file uses
+a separate qid range rather than overflowing the old eight-slot layout.
+
+The guest creates a child with a private namespace and process/note group,
+attaches to its inherited `$wsys` with `new -pid CHILD_PID` and optional numeric
+geometry, binds the new window files over `/dev`, and reads `/dev/winid` from that
+attachment. For display it writes the validated snapshot to the **new** window's
+`text` file and compares the readback against the snapshot before launching rc.
+It never opens a model-supplied guest path. A close-on-exec pipe
+returns the ID and proves successful exec of the fixed interactive `/bin/rc -i`;
+only then does the executor acknowledge. Guest operation alarms bound creation.
+Rio continues managing the resulting terminals; no window registry or custom GUI
+event loop is introduced. The executor never opens mouse or keyboard devices.
+
+`WindowTools` uses a per-job ContextVar, propagated by `asyncio.to_thread`, to
+route synchronous `Backend.chat(messages)` calls to the originating conversation
+without changing that contract. Tools validate schemas, read file snapshots
+through GuestFiles' existing pinned/no-link access, and submit to the event loop
+with `run_coroutine_threadsafe`. Reads waiting for executor work are asyncio
+waits, not occupied inference worker threads. One pending operation per
+conversation and four globally are enforced under the event loop. The five-second
+ack deadline is capped by the remaining turn deadline. Failure releases window
+capacity; original job capacity remains held until backend processing completes.
+Cancellation still abandons results rather than stopping the worker. A delivered
+operation may finish despite cancellation or timeout; automatic retry is unsafe.
+
+Clunk/disconnect fails pending work; timeout invalidates the lease. Late replies
+cannot acknowledge later operations, and no pending requests survive server
+restart. Conversation close invalidates its channel; reset/backend selection keep
+the namespace binding. New windows outlive the chat client in independent groups.
+After web use both window tools are blocked for that turn, alongside the existing
+guest mutation guard. File permissions, mount identity checks, web provenance,
+global inference reservations and Codex cleanup remain unchanged.
+
 ## Optional Qwen web evidence
 
 The host opts in using `--web-search brave` (search plus fetch, private API key
@@ -177,10 +253,14 @@ Web-enabled model calls request a bounded 16K context to
 accommodate evidence, while ordinary Ollama options stay unchanged. Repeated
 pages/history may still exceed model context and report an error.
 
-Only successful retrieved URLs count as sources. Final web answers must include
-at least one of them and cannot introduce unreturned URLs; failed fetch URLs
-may be mentioned without counting as evidence. A bounded host-generated source
-record labels cited snippets versus fetched pages. This is provenance tracking,
+Only successful tool-returned URLs count as retrieval sources. A host-generated
+record labels mentioned fetched pages, search snippets, failed fetch attempts and
+other (unverified) links. Conservative URL identities ignore fragments and
+equivalent encodings but preserve queries and reserved escapes; matching never
+uses URL prefixes. Extra links do not discard the answer. If no successful source
+is cited, a leading warning marks the answer unverified by this turn's retrieval;
+uncited tool results are not presented as support. Records have 16-link limits
+per category, with explicit omissions. This is provenance tracking,
 not semantic fact checking or complete prompt-injection resistance. No document
 cache, dedicated 9front documentation retriever, web UI, new guest protocol,
 streaming, or packaging layer is added.

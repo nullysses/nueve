@@ -1,0 +1,249 @@
+"""Foreground Nueve session supervisor: python3 -m tools.session [--no-vm]."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+
+from agentfs.guestfiles import GuestFiles
+from tools.p9client import Client
+
+ROOT = Path(__file__).resolve().parent.parent
+RUNTIME = ROOT / ".runtime"
+PORTS = {"setup": 5643, "bridge": 5644, "agent": 5645}
+
+
+def reachable(port):
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=.3):
+            return True
+    except OSError:
+        return False
+
+
+def read_agent(port, path):
+    with socket.create_connection(("127.0.0.1", port), timeout=1) as sock:
+        client = Client(timeout=1, sock=sock)
+        return client.get(path)
+
+
+def processes():
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit():
+            try:
+                argv = (entry / "cmdline").read_bytes().decode().split("\0")[:-1]
+                yield int(entry.name), argv, (entry / "cwd").resolve()
+            except (OSError, UnicodeError):
+                pass
+
+
+def vm_running(disk):
+    return any(argv and Path(argv[0]).name == "qemu-system-x86_64"
+               and any(f"file={disk}," in arg or arg == str(disk) for arg in argv)
+               for _, argv, _ in processes())
+
+
+def vm_command(disk):
+    return ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-m", "1024",
+            "-device", "virtio-scsi-pci,id=scsi", "-drive",
+            f"if=none,id=vd0,file={disk},format=qcow2", "-device", "scsi-hd,drive=vd0",
+            "-boot", "order=c", "-vga", "std", "-rtc", "base=localtime", "-nic",
+            "user,model=virtio,hostfwd=tcp:127.0.0.1:1564-:564"]
+
+
+def ollama_ready():
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open("http://127.0.0.1:11434/api/tags", timeout=1) as response:
+            data = json.loads(response.read(1048576))
+        return isinstance(data.get("models"), list)
+    except (OSError, ValueError):
+        return False
+
+
+class Session:
+    def __init__(self):
+        self.children = {}
+        self.logs = []
+        self.mount = RUNTIME / "guest"
+        self.bridge_started = False
+
+    def start(self, name, argv):
+        log = open(RUNTIME / f"{name}.log", "wb", buffering=0)
+        self.logs.append(log)
+        # Legacy per-service environment defaults must not override this session.
+        env = {k: v for k, v in os.environ.items()
+               if k not in {"AGENT9_BACKEND", "AGENT9_MODEL", "AGENT9_GUEST_ROOT",
+                            "AGENT9_GUEST_PATH", "AGENT9_CODEX_WORKDIR"}}
+        # The existing private subreaper also cleans up backend jobs that
+        # detach into their own sessions; killing only agentfs would orphan them.
+        if name != "qemu":
+            argv = [sys.executable, str(ROOT / "agentfs/_codex_runner.py"), *argv]
+        proc = subprocess.Popen(argv, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+                                stdout=log, stderr=log, start_new_session=True)
+        self.children[name] = proc
+        return proc
+
+    def check(self):
+        for name, proc in self.children.items():
+            if proc.poll() is not None:
+                raise RuntimeError(f"{name} exited ({proc.returncode}); see {RUNTIME / (name + '.log')}")
+
+    def wait(self, predicate, seconds, description):
+        end = time.monotonic() + seconds
+        while True:
+            self.check()
+            try:
+                if predicate():
+                    return
+            except (OSError, ValueError, RuntimeError, EOFError):
+                pass
+            if time.monotonic() >= end:
+                raise RuntimeError(f"Timed out waiting for {description}. See {RUNTIME}/*.log")
+            time.sleep(.25)
+
+    def stop(self):
+        # Stop agent jobs first so pinned mount descriptors can be released.
+        for name in reversed(list(self.children)):
+            if name == "qemu":
+                continue  # disk stays open: shutdown is a guest/user decision
+            proc = self.children[name]
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
+        if self.bridge_started and os.path.ismount(self.mount):
+            helper = shutil.which("fusermount3") or shutil.which("fusermount")
+            if helper:
+                result = subprocess.run([helper, "-u", str(self.mount)], capture_output=True, timeout=5)
+                if result.returncode:
+                    print(f"Mount still busy; unmount {self.mount} after other clients exit.", flush=True)
+        for log in self.logs:
+            log.close()
+
+
+def ensure_setup(session):
+    if reachable(PORTS["setup"]):
+        if read_agent(PORTS["setup"], "backends") != b"echo\n":
+            raise RuntimeError("Port 5643 belongs to another service; refusing to replace it")
+        try:
+            if read_agent(PORTS["setup"], "start.rc") == (ROOT / "guest/start.rc").read_bytes():
+                print("Reusing the existing setup service.", flush=True)
+                return
+        except RuntimeError:
+            pass
+        # Upgrade only an exact local echo setup process, never an arbitrary
+        # listener or a combined agent server with active conversations.
+        expected = ["-m", "agentfs", "--backend", "echo", "--port", "5643"]
+        candidates = [pid for pid, argv, cwd in processes()
+                      if cwd == ROOT and argv[1:] == expected and Path(argv[0]).name.startswith("python")]
+        if len(candidates) != 1:
+            raise RuntimeError("Old setup service on 5643: stop its terminal and retry")
+        os.kill(candidates[0], signal.SIGTERM)
+        session.wait(lambda: not reachable(PORTS["setup"]), 5, "old setup service to stop")
+    session.start("setup", [sys.executable, "-m", "agentfs", "--backend", "echo", "--port", "5643"])
+    session.wait(lambda: read_agent(5643, "start.rc") == (ROOT / "guest/start.rc").read_bytes(),
+                 10, "setup service")
+
+
+def run(args):
+    for executable in ("ollama", "codex", "bwrap"):
+        if not shutil.which(executable):
+            raise RuntimeError(f"Required program missing: {executable}")
+    helper = shutil.which("fusermount3") or shutil.which("fusermount")
+    if not helper or not Path("/dev/fuse").exists():
+        raise RuntimeError("The workspace bridge requires FUSE and fusermount")
+    if os.path.ismount(RUNTIME / "guest"):
+        raise RuntimeError("Workspace already mounted: stop its old services and unmount it before restarting")
+    for name in ("bridge", "agent"):
+        if reachable(PORTS[name]):
+            raise RuntimeError(f"Port {PORTS[name]} already in use; refusing to replace an existing {name}")
+    session = Session()
+    session.mount.mkdir(exist_ok=True)
+    try:
+        if not ollama_ready():
+            if reachable(11434):
+                raise RuntimeError("Port 11434 is occupied but Ollama is not responding")
+            session.start("ollama", ["ollama", "serve"])
+            session.wait(ollama_ready, 15, "Ollama")
+        ensure_setup(session)
+        session.start("bridge", [sys.executable, "-m", "tools.guest_mount", str(session.mount),
+                                 "--listen-port", "5644"])
+        session.bridge_started = True
+        # Readiness must not consume the bridge's single accepted connection.
+        session.wait(lambda: "Waiting for scoped guest export" in (RUNTIME / "bridge.log").read_text(),
+                     10, "workspace listener")
+        if not args.no_vm and not vm_running(args.disk):
+            if not args.disk.is_file():
+                raise RuntimeError(f"Existing VM disk not found: {args.disk}")
+            if reachable(1564):
+                raise RuntimeError("Port 1564 is occupied; refusing to launch another VM")
+            session.start("qemu", vm_command(args.disk))
+        print("Host services ready. In rio run your saved launcher: nueve", flush=True)
+        print("First boot only, enter these lines in rio:", flush=True)
+        print("  ip/ipconfig\n  ndb/cs\n  srv -n tcp!10.0.2.2!5643 nueve-bootstrap /n/nueve-setup\n"
+              "  rc /n/nueve-setup/start.rc", flush=True)
+        print(f"Waiting up to {args.guest_timeout:g}s for the guest workspace...", flush=True)
+        session.wait(lambda: os.path.ismount(session.mount), args.guest_timeout, "guest workspace export")
+        files = GuestFiles(str(session.mount), "/usr/glenda/nueve")
+        try:
+            files.verify_mount()
+        finally:
+            files.close()
+        command = [sys.executable, "-m", "agentfs", "--backend", "codex", "--enable-backend", "ollama",
+                   "--port", "5645", "--guest-root", str(session.mount), "--guest-path", "/usr/glenda/nueve",
+                   "--web-fetch", "--windows"]
+        if args.ollama_model:
+            command += ["--ollama-model", args.ollama_model]
+        session.start("agent", command)
+        session.wait(lambda: set(read_agent(5645, "backends").split()) == {b"codex", b"ollama"},
+                     15, "combined Codex/Qwen server")
+        print("Ready: Codex + Qwen on 5645; workspace /usr/glenda/nueve. Ctrl-C stops host services; QEMU stays running.", flush=True)
+        while True:
+            session.check()
+            if not os.path.ismount(session.mount):
+                raise RuntimeError("Guest mount disappeared; restart the session and run nueve again")
+            time.sleep(1)
+    finally:
+        session.stop()
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--no-vm", action="store_true", help="use an already running VM")
+    p.add_argument("--disk", type=Path, default=Path.home() / "VMs/9front/disk.qcow2")
+    p.add_argument("--ollama-model", help="exact installed model; otherwise discover Qwen")
+    p.add_argument("--guest-timeout", type=float, default=300)
+    args = p.parse_args()
+    if not 1 <= args.guest_timeout <= 3600:
+        p.error("guest timeout must be from 1 to 3600 seconds")
+    args.disk = args.disk.expanduser().resolve()
+    RUNTIME.mkdir(exist_ok=True)
+    with open(RUNTIME / "session.lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("A Nueve session launcher is already running. Use its terminal.")
+            return 0
+        try:
+            run(args)
+        except KeyboardInterrupt:
+            print("Host session stopped. QEMU was left running.")
+        except (OSError, RuntimeError, ValueError) as exc:
+            print(f"Nueve startup: {exc}", file=sys.stderr)
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

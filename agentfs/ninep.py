@@ -8,10 +8,12 @@ from pathlib import Path
 
 MSIZE = 65536
 DMDIR = 0x80000000
-FILES = ("request", "response", "status", "error", "ctl", "backend", "capabilities")
+FILES = ("request", "response", "status", "error", "ctl", "backend", "capabilities", "windows")
 ASSETS = {"client.c": Path(__file__).parent.parent / "guest/client.c",
           "chat.rc": Path(__file__).parent.parent / "guest/chat.rc",
-          "export-workspace.rc": Path(__file__).parent.parent / "guest/export-workspace.rc"}
+          "export-workspace.rc": Path(__file__).parent.parent / "guest/export-workspace.rc",
+          "start.rc": Path(__file__).parent.parent / "guest/start.rc",
+          "windows.c": Path(__file__).parent.parent / "guest/windows.c"}
 
 
 def pack(fmt, *values):
@@ -77,7 +79,9 @@ class Connection:
         elif path[0] in ASSETS:
             number = 2 + list(ASSETS).index(path[0])
         elif path == ("backends",):
-            number = 5
+            number = 8
+        elif len(path) == 2 and path[-1] == "windows":
+            number = (1 << 48) + int(path[0])
         else:
             number = 16 + int(path[0]) * 8
             if len(path) == 2:
@@ -86,7 +90,7 @@ class Connection:
 
     def stat(self, path):
         directory = self.isdir(path)
-        mode = DMDIR | 0o500 if directory else (0o600 if path[-1] in ("request", "ctl", "backend") else 0o400)
+        mode = DMDIR | 0o500 if directory else (0o600 if path[-1] in ("request", "ctl", "backend", "windows") else 0o400)
         body = pack("HI", 0, 0) + self.qid(path)
         body += pack("IIIQ", mode, 0, 0, 0)
         body += string(path[-1] if path else "/") + string("agent") * 3
@@ -98,6 +102,8 @@ class Connection:
         return self.fids[number]
 
     def release(self, fid):
+        if fid.session is not None and fid.path[-1] == "windows" and fid.session.windows:
+            fid.session.windows.disconnect(fid)
         if fid.session is not None and fid.session.writer is fid:
             fid.session.writer = None
 
@@ -220,7 +226,7 @@ class Connection:
             if (fid.mode is not None or mode & ~0x13 or mode & 3 == 3
                     or (mode & 16 and mode & 3 == 0)):
                 raise ValueError("invalid open mode")
-            writable = len(fid.path) == 2 and fid.path[-1] in ("request", "ctl", "backend")
+            writable = len(fid.path) == 2 and fid.path[-1] in ("request", "ctl", "backend", "windows")
             if (mode & 3 != 0 or mode & 16) and not writable:
                 raise ValueError("permission denied")
             if fid.path == ("clone",):
@@ -229,6 +235,10 @@ class Connection:
             elif len(fid.path) == 2:
                 s = self.agent.get(fid.path[0])
                 fid.session = s
+                if fid.path[-1] == "windows":
+                    if mode != 2 or s.windows is None:
+                        raise ValueError("rio executor disabled or invalid mode (requires ORDWR)")
+                    s.windows.claim(fid)
                 if fid.path[-1] == "request" and mode & 3 in (1, 2):
                     if s.state == "running" or s.writer is not None:
                         raise ValueError("request busy")
@@ -281,6 +291,12 @@ class Connection:
                         if fid.snapshot is None:
                             fid.snapshot = await self.agent.result(s)
                         data = fid.snapshot
+                    elif name == "windows":
+                        if fid.snapshot is None:
+                            if offset != 0:
+                                raise ValueError("window request must start at offset zero")
+                            fid.snapshot = await s.windows.read(fid)
+                        data = fid.snapshot
                     elif name == "request":
                         data = bytes(s.request)
                     elif name == "status":
@@ -304,7 +320,12 @@ class Connection:
             if fid.mode is None or fid.mode & 3 not in (1, 2):
                 raise ValueError("fid not open for writing")
             s = self.agent.get(fid.path[0])
-            if fid.path[-1] == "request":
+            if fid.path[-1] == "windows":
+                if offset != 0 or not 1 <= len(data) <= 512:
+                    raise ValueError("window acknowledgment must be one bounded write at offset zero")
+                s.windows.acknowledge(fid, data)
+                fid.snapshot = None
+            elif fid.path[-1] == "request":
                 self.agent.stage(s, offset, data)
             elif fid.path[-1] == "backend":
                 if offset != 0 or not 1 <= len(data) <= 64:

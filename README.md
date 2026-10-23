@@ -11,6 +11,139 @@ uses the Debian user's Codex account and its applicable usage/billing limits.
 The original transcript-polling `agent9.py` is unchanged. See
 [ARCHITECTURE.md](ARCHITECTURE.md) for the inspected baseline and component split.
 
+## Restart a development session
+
+From Debian, run this in one terminal and leave it open:
+
+```sh
+cd /home/ulises/projects/9agent
+python3 -m tools.session
+```
+
+The foreground supervisor starts Ollama if needed, the echo setup service on
+5643, the guest-initiated workspace bridge on 5644, and (after the mount is
+verified) a combined Codex/Qwen service on 5645 with Qwen web fetching enabled.
+It boots the existing `~/VMs/9front/disk.qcow2` with the established QEMU disk,
+graphics and networking configuration, or reuses the VM for that disk. No
+installation ISO or new disk is created. Use `--no-vm` to manage only services
+for an already running VM, `--disk /absolute/existing/disk.qcow2` for a different
+disk, or `--ollama-model EXACT_INSTALLED_ID` to override Qwen discovery.
+Existing Codex authentication and an installed Qwen model are prerequisites;
+startup does not download models, request credentials, or run inference probes.
+FUSE/python3-fuse, bubblewrap with bind-fd support and usable namespaces remain
+required. The supervisor does not install dependencies or alter system services.
+
+On the **first run**, enter these lines in the rio window used for chat:
+
+```rc
+ip/ipconfig
+ndb/cs
+srv -n tcp!10.0.2.2!5643 nueve-bootstrap /n/nueve-setup
+rc /n/nueve-setup/start.rc
+```
+
+The script saves `/usr/glenda/bin/nueve` on the guest disk, restores the optional
+`agent9` window export, exports only `/usr/glenda/nueve` to the waiting bridge,
+waits for the combined server, then compiles and opens the native chat client.
+On subsequent boots, start the host supervisor and run **`nueve`** in rio
+(or `rc /usr/glenda/bin/nueve` if the guest bin directory is not on your path).
+Networking and connection-service initialization are included in that saved
+launcher. No profile or boot files are modified. Window IDs are discovered;
+yesterday's ID is not reused.
+
+The optional window-export listener writes diagnostics to the guest file
+`/tmp/nueve-export.log`, keeping connection messages out of the chat console.
+Quitting the chat client leaves that export and the workspace bridge running;
+filesystem access does not require the chat client. The saved launcher remains
+owner-writable so later runs can update it.
+
+Host startup waits up to five minutes for the guest step (`--guest-timeout`
+changes that). Repeated host starts are serialized by `.runtime/session.lock`.
+A matching echo setup server is reused; an outdated one is restarted only when
+its exact command and repository working directory identify the local setup
+process. Unrelated listeners, existing workspace mounts and occupied bridge or
+agent ports are refused with an explanation; they are never blindly killed or
+unmounted. Logs for the current run are `.runtime/setup.log`, `bridge.log`,
+`agent.log`, and, when started here, `qemu.log` and `ollama.log`.
+
+Ctrl-C stops only this supervisor's host services, including their descendant
+jobs, and attempts to unmount its workspace. Reused services and QEMU are left
+running. Shut down 9front from the guest when finished. Unexpected service exits
+or mount loss stop the session instead of silently reconnecting to a replacement
+mount. Restart the supervisor and rerun `nueve` after repairing a lost export.
+In-memory chat histories are not restored. The host cannot type into an
+unexported rio window: the first guest bootstrap remains manual.
+
+## Native rio windows (Qwen)
+
+The session supervisor enables window tools for Qwen. For a standalone server,
+opt in on Debian, using the existing verified guest mount:
+
+```sh
+python3 -m agentfs --backend ollama --windows \
+  --guest-root "$PWD/.runtime/guest" --guest-path /usr/glenda/nueve
+```
+
+Start the updated `guest/chat.rc` client in the rio desktop where windows should
+appear. Its compiled `windows.c` executor inherits that rio's namespace (including
+nested rio) and runs separately while chat waits for inference. No optional rio
+development export, SSH, keyboard input injection, mouse automation, or additional
+network listener is needed. The current native compiler and standard guest tools
+are sufficient. Upgrade the host installation assets before compiling this client.
+
+Ask Qwen:
+
+```text
+Open a new window.
+Show me /usr/glenda/nueve/guacamole_recipe.txt in a new window.
+```
+
+In the combined session, use `/reset` then `/backend ollama` to select Qwen
+before these requests; the default Codex selection is preserved.
+
+`window_open` accepts optional integer `width` (160–1600) and `height` (100–1200)
+in pixels. Rio controls placement and may clamp dimensions to the desktop.
+`window_show_file` also requires a workspace-relative or authorized absolute
+`path`. Debian reads a snapshot through the same pinned mount and no-link checks
+as `guest_read`. Only regular UTF-8 text up to 65536 bytes is accepted; control
+characters other than newline, carriage return and tab are rejected. The guest
+receives text, never an arbitrary path/command to execute. The original file is
+unchanged. The new terminal displays the snapshot and starts interactive rc.
+File-display windows enable scrolling while loading so larger snapshots do not
+pause waiting for human input.
+Ordinary rio scrolling, selection, resizing and closing remain available. Changes
+to the source file are not automatically reflected in that snapshot.
+
+The executor creates a new window by attaching to its inherited `$wsys` service
+with rio's `new` attach specifier, reads the actual `/dev/winid`, displays any
+snapshot and compares it against the new window's `text` readback, then
+acknowledges only after interactive rc has successfully exec'd.
+Tool success reports the ID read in that rio; IDs are local to that rio instance,
+not globally unique. A missing/disconnected executor returns an explicit tool
+error. `/backend` capabilities report configuration and `executor_connected`.
+Without `--windows` the host refuses executor registration and offers no window
+tools. Without a workspace, only `window_open` is offered.
+
+Operations share the existing 16-call/9-reply turn budget, inference capacity,
+and turn deadline, with a five-second acknowledgment limit and at most four
+pending operations server-wide (one per conversation). Cancellation continues to
+abandon the answer: the worker holds capacity and may finish window operations
+until its deadline. Creation is not rolled back. Timeout means the outcome may
+be unknown; Nueve invalidates the executor lease, drops the pending request, and
+requires reconnection. Do not automatically retry an uncertain operation.
+Explicit successful repeated calls create separate windows. Closing a created
+window manually requires no host cleanup or window registry. Closing chat closes
+its executor channel; created windows belong to their own process groups and
+remain usable. Requests live only in memory and are not replayed after restart.
+
+After a web call, both window tools are refused for that turn, preserving source
+isolation and preventing retrieved text from causing UI operations. Use a separate
+explicit user turn. Codex retains its current sandbox and file tools but has **no
+window tool** in this milestone; its CLI contract does not supply function calls
+to Nueve. The 9P executor channel is backend-agnostic, available to future adapters
+without a second guest protocol. There are no resize/delete tools or persistent
+graphical workspace service.
+
 ## Start on Debian
 
 From this repository:
@@ -139,12 +272,30 @@ returned or logged. Keys are not sent to fetched sites or inherited by Codex.
 
 Qwen is instructed to cite exact returned URLs inline, distinguish snippets
 from fetched content, fetch supporting evidence, and report failed/truncated or
-insufficient evidence honestly. Nueve rejects a final web answer that omits all
-successful source URLs or introduces an unreturned URL (failed fetch URLs may
-be mentioned in failure reports). It appends a bounded record of cited sources
-with fetched/snippet labels. This checks attribution, **not factual entailment**:
-read the sources and assess whether they support each claim. At most 16 cited
-sources appear in the appended record; additional entries are explicitly omitted.
+insufficient evidence honestly. Supplementary or unverified links do not discard
+the answer. After a web turn, Nueve appends a host-maintained attribution record
+with three categories: successful retrieval URLs mentioned in the answer
+(**fetched page** or **search snippet only; page not fetched**), failed fetch URLs
+mentioned, and other links (**unverified**). A failed page fetch can coexist with
+a successful search snippet for the same URL; the record preserves both facts.
+Model claims of having read a page cannot promote it to fetched evidence.
+If no successful source is cited, Nueve prefixes a warning that the answer is
+unverified by this turn's retrieval results; available but uncited tool results
+are not silently attached as supporting evidence. Empty/failed-only retrieval
+gets the same warning, rather than a hard error or invented sources.
+
+Matching recognizes normal Markdown links, autolinks and bare URLs. It ignores
+fragments and normalizes host spelling, default ports and equivalent URL encoding,
+while preserving path case, reserved escapes and query strings (including order).
+Distinct paths or queries do not match by prefix. Bare prose permits stripping
+sentence-ending punctuation, preferring a literal known URL; explicit link
+destinations retain their punctuation. Ambiguous bare URLs ending in punctuation
+should be written as Markdown links or `<URL>`.
+This checks provenance, **not factual entailment** or whether the model actually
+used a mentioned page: read the sources and assess their support for each claim.
+At most 16 links per category appear; additional entries are explicitly omitted.
+Long unverified URLs are truncated at 2048 characters with an explicit marker.
+This is a bounded text extractor, not a complete Markdown parser.
 Tool transcripts stay within the turn; final answers and URLs remain in normal
 conversation history. Source records are not a persistent document cache.
 
@@ -453,6 +604,7 @@ memory and are lost on service restart.
 /backends               read-only registered names, one per line
 /client.c               fixed native client installation asset, read-only
 /chat.rc                fixed launcher installation asset, read-only
+/windows.c              fixed native rio executor source, read-only
 /<id>/request           staged UTF-8 prompt, read/write
 /<id>/ctl               submit, cancel, reset, close (one command per write)
 /<id>/response          read-only answer; read blocks until completion
@@ -460,6 +612,7 @@ memory and are lost on service restart.
 /<id>/error             read-only diagnostic text
 /<id>/backend           read selected name; write one registered name to select
 /<id>/capabilities      read-only JSON for the selected backend
+/<id>/windows           exclusive ORDWR executor lease; requests and acknowledgments
 ```
 
 Example in rc, without the interactive client:
@@ -540,6 +693,10 @@ output limits, and termination/reaping of children and detached grandchildren.
 Registry tests cover defaults, discovery, isolated histories, switching guards,
 reset-and-switch, metadata snapshots, host-only configuration, and global
 capacity retained across both backends after cancellation or deadlines.
+Window tests use fake executors over real local 9P sockets, checking exclusive
+leases, request/ack bounds, file snapshots, invalid paths and geometry, recovery,
+concurrent conversation isolation, web guards, and capacity through cancellation
+and deadlines. They do not replace live guest compilation or human rio checks.
 Web tests use mocked Brave responses and local HTTP fixtures without public
 networking, search credentials or paid inference. They cover pinned DNS/TLS,
 redirect restrictions, private destinations, formats, extraction/truncation,

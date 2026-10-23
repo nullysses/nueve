@@ -1,0 +1,65 @@
+# Nueve working instructions
+
+Read `README.md`, `ARCHITECTURE.md`, and the relevant entries in `VALIDATION.md`
+before changing transport, backend, startup, or guest integration. Read
+`LESSONS.md` before debugging rio input or the optional window export.
+
+## Guest integration
+
+- Distinguish the native chat client, Debian agent server, guest workspace
+  export/bridge, and optional rio window export. Exiting chat does not stop the
+  exports. Do not require a running model/chat session for filesystem maintenance.
+- Reuse the existing scoped 9P connection and verified workspace mount. Preserve
+  mount identity checks, bounded jobs, cancellation accounting, and process
+  cleanup. Never write through an unverified mount pathname after mount loss.
+- Rediscover window IDs, process IDs, geometry, mount state, and listener ownership
+  after restart. Numbers in historical logs are evidence, not configuration.
+- Keep `listen1` stderr out of the chat console. The established launcher uses
+  `>[2]/tmp/nueve-export.log`; `-t` means trusted, not tracing. Replace only an
+  identified listener when necessary; do not kill all `exportfs` processes or
+  restart the workspace bridge to repair window-export diagnostics.
+- Preserve owner write permission when installing/updating the guest launcher.
+  Check command errors and compare the installed file; a final `echo` alone does
+  not prove preceding commands succeeded.
+
+## Rio input and verification
+
+- Agent window requests use `WindowTools` and the native client's per-conversation
+  `windows` executor, not development input helpers. Rebuild the guest client after
+  changing `guest/windows.c`; reloading Python does not update that binary.
+- Preserve the executor's inherited rio namespace, readiness acknowledgment and
+  text-snapshot readback. Rio's `winid` is space-padded: parse the numeric field.
+  Never broaden the fixed open/show protocol into arbitrary guest commands.
+- New file-display windows use `-scroll` while loading: rio can otherwise pause
+  text/console output at the viewport boundary. Check native large-file loading,
+  not just a short recipe or fake executor, when changing this path.
+- When asked to use an existing window, operate on that window. Creating a new
+  window running the requested command does not satisfy that request. Honor time
+  boxes; stop speculative retries and report incomplete work when they expire.
+- Writing window `cons` displays output; it is not proof of shell input. Changing
+  window text or focus is not proof a command executed. `kbdtap` can discard input
+  after a focus change; keeping its fid open did not repair the observed case.
+- For authorized development input, the successful fallback was a fixed, hidden
+  guest helper writing paced plain characters to `/dev/kbdin`, after selecting the
+  intended window with `wctl current -id ID`. See exact commands and limitations
+  in `LESSONS.md`. Do not expose this control route as an AI file tool or a general
+  shell service. Do not automatically repeat an uncertain command.
+- For guest-side clicks use `#m/mousein` with press **and release** events, only
+  when authorized and with current coordinates. Writing `mouse` moves the pointer
+  but ignores button fields. Do not assume mouse focus repairs keyboard taps.
+- Verify UI work with both visible state and an independent effect (file readback
+  or the process namespace identifying the intended window). Successful 9P writes
+  or helper completion messages are insufficient. Separate live checks from
+  automated tests and model inference.
+- Use guest `rc` syntax, not shell assumptions: `echo -n` was available, `printf`
+  was not; use `echo status $status`, avoiding unquoted `=` in diagnostic words.
+  Remove only experiment-owned temporary files through the verified mount.
+
+## Validation and records
+
+Run checks appropriate to the change. The established suite is
+`python3 -m unittest discover -s tests -v`; run `git diff --check` for edits.
+Do not rerun paid/live inference for a documentation-only change. Keep concise
+durable rules here, detailed experiments with commands and source references in
+`LESSONS.md`, and dated verification outcomes in `VALIDATION.md`. Preserve unrelated
+working-tree changes. Do not commit unless requested.

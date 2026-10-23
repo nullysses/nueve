@@ -1,0 +1,45 @@
+#!/bin/rc
+# Save once as /usr/glenda/bin/nueve; run in the rio window used for chat.
+# Fixed loopback-only host services are started by python3 -m tools.session.
+if(! ~ $#* 0){
+	echo 'usage: nueve'
+	exit usage
+}
+ip/ipconfig
+ndb/cs
+echo agent9 > /dev/label
+# Restore optional development-window access independently of the chat IPC.
+if(! test -e /srv/agent9){
+	nuevewin=`{cat /dev/winid}
+	if(test -d /mnt/wsys/wsys/$nuevewin){
+		srvfs agent9 /mnt/wsys/wsys/$nuevewin
+		aux/listen1 -t tcp!*!564 /bin/exportfs -S /srv/agent9 >[2]/tmp/nueve-export.log &
+	}
+}
+service=nueve.setup.$pid
+if(! srv -n tcp!10.0.2.2!5643 $service /n/nueve-setup){
+	echo 'Start python3 -m tools.session on Debian, then run nueve again.'
+	exit setup
+}
+rm /srv/$service
+# Install a persistent launcher; temporary service mounts do not survive reboot.
+mkdir -p /usr/glenda/bin
+if(test -e /usr/glenda/bin/nueve)
+	chmod u+w /usr/glenda/bin/nueve
+cp /n/nueve-setup/start.rc /usr/glenda/bin/nueve
+chmod u+wx /usr/glenda/bin/nueve
+echo 'Connecting the writable workspace...'
+rc /n/nueve-setup/export-workspace.rc /usr/glenda/nueve 10.0.2.2!5644 &
+# The host starts the combined backend only after verifying the guest mount.
+for(attempt in 1 2 3 4 5 6 7 8 9 10){
+	ready=nueve.ready.$pid
+	if(srv -n tcp!10.0.2.2!5645 $ready /n/nueve-ready >[2]/dev/null){
+		rm /srv/$ready
+		rc /n/nueve-setup/chat.rc tcp!10.0.2.2!5645
+		exit $status
+	}
+	sleep 2
+}
+echo 'Backend not ready. Check the Debian session output, then run:'
+echo 'rc /n/nueve-setup/chat.rc tcp!10.0.2.2!5645'
+exit backend

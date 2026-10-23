@@ -5,6 +5,7 @@
 char *root = "/n/agent";
 char id[32];
 char path[256];
+void startwindows(void);
 
 int
 agentopen(char *name, int mode)
@@ -114,6 +115,7 @@ main(int argc, char **argv)
 	print("agent9 conversation %s; /reset clears history, /quit exits\n", id);
 	print("/backends lists names; /backend shows capabilities; /backend NAME selects\n");
 	showbackend();
+	startwindows();
 	alarm(0);
 	Binit(&input, 0, OREAD);
 	for(;;){

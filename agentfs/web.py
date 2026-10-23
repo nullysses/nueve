@@ -393,7 +393,7 @@ class WebTools:
             "Distinguish search-snippet evidence from fetched page content. Never invent a source or claim "
             "to have read a failed fetch. Report failures, truncation and insufficient evidence honestly. "
             "If no source supports the answer, say so. A web answer using retrieved evidence must include "
-            "at least one successful source URL; otherwise Nueve rejects it."
+            "at least one successful source URL; otherwise Nueve marks the answer unverified."
         )
 
     def schemas(self):
@@ -473,12 +473,63 @@ class WebTools:
                 proc.communicate()
 
 
+def citation_key(url):
+    """Conservative URL identity for attribution only; performs no networking.
+
+    Ignore fragments, normalize transport spelling and percent-encoded unreserved
+    characters, but preserve reserved escapes, path case, and the entire query
+    (including its order). Never use prefix or decoded-path matching.
+    """
+    normalized = parse_url(url)[0]
+    p = urlsplit(normalized)
+    authority = p.hostname
+    if ":" in authority:
+        authority = f"[{authority}]"
+    if p.port not in (None, 443 if p.scheme == "https" else 80):
+        authority += f":{p.port}"
+
+    def escape(match):
+        char = chr(int(match[1], 16))
+        return char if char in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~" else match[0].upper()
+
+    return urlunsplit((p.scheme, authority,
+                       re.sub(r"%([0-9a-fA-F]{2})", escape, p.path),
+                       re.sub(r"%([0-9a-fA-F]{2})", escape, p.query), ""))
+
+
+def answer_urls(answer):
+    """Read bare/Markdown/autolink URLs, retaining balanced URL parentheses.
+
+    Yield both the literal spelling and a prose-punctuation-stripped alternative.
+    Exact known spellings win, so a retrieved URL ending in punctuation survives.
+    This is deliberately a small text extractor, not a Markdown renderer.
+    """
+    for match in re.finditer(r"https?://[^\s<>`\"]+", answer, re.IGNORECASE):
+        token = re.sub(r"\\([()\[\]])", r"\1", match[0])
+        stack = []
+        for i, char in enumerate(token):
+            if char in "([{":
+                stack.append(char)
+            elif char in ")]}":
+                if not stack or stack[-1] != {")": "(", "]": "[", "}": "{"}[char]:
+                    token = token[:i]
+                    break
+                stack.pop()
+        # Punctuation inside an explicit Markdown/autolink destination is URL
+        # data. Only bare prose has an ambiguous sentence-ending alternative.
+        delimited = answer[max(0, match.start()-2):match.start()] == "](" or (
+            match.start() > 0 and answer[match.start()-1] == "<")
+        yield token, token if delimited else token.rstrip(".,;!?'：。")
+
+
 class Sources:
     def __init__(self):
         self.sources = {}
         self.failed = set()
+        self.used = False
 
     def failure(self, name, args):
+        self.used = True
         if name == "web_fetch" and isinstance(args, dict):
             try:
                 self.failed.add(parse_url(args.get("url"))[0])
@@ -486,6 +537,7 @@ class Sources:
                 pass
 
     def record(self, result):
+        self.used = True
         for item in result.get("results", [result]):
             if "url" in item:
                 old = self.sources.get(item["url"])
@@ -493,22 +545,62 @@ class Sources:
                     self.sources[item["url"]] = item["source_type"]
 
     def attribute(self, answer):
-        if not self.sources:
+        if not self.used:
             return answer
-        cited = [url for url in self.sources if re.search(re.escape(url) + r'(?=$|[\s<>\[\]`)".,;!?])', answer)]
+        # All evidence originates in successful host tool results, never model
+        # assertions. Keep the returned URL spelling for the displayed record.
+        known = {}
+        for url, kind in self.sources.items():
+            key = citation_key(url)
+            if key not in known or kind == "fetched_page":
+                known[key] = (url, kind)
+        failed = {citation_key(url): url for url in self.failed}
+        cited, failures, other = {}, {}, {}
+        for literal, stripped in answer_urls(answer):
+            keys = []
+            for candidate in dict.fromkeys((literal, stripped)):
+                try:
+                    keys.append(citation_key(candidate))
+                except WebError:
+                    pass
+            # Test complete identities, never a prefix of a longer URL. Prefer
+            # the literal URL over punctuation removal, even for a failed fetch.
+            for key in keys:
+                if key in known:
+                    url, kind = known[key]
+                    cited[url] = kind
+                    if key in failed:
+                        failures[failed[key]] = None
+                    break
+                if key in failed:
+                    failures[failed[key]] = None
+                    break
+            else:
+                other[stripped] = None
+
+        warning = ""
         if not cited:
-            raise RuntimeError("Web answer omitted successful source URLs; ask again with explicit citations")
-        # Permit failed URLs to be mentioned in failure reports, but never
-        # count them as successful evidence or include them in the source record.
-        for match in re.finditer(r'https?://[^\s<>`"]+', answer):
-            candidate = match.group()
-            if not any(candidate.startswith(url) and all(c in ").,;!?]}" for c in candidate[len(url):])
-                       for url in self.sources.keys() | self.failed):
-                raise RuntimeError("Web answer cited a URL not returned by this turn's retrieval tools")
-        record = "\n\nRetrieved sources cited in this answer (untrusted evidence):\n"
-        for url in cited[:16]:
-            kind = "fetched page" if self.sources[url] == "fetched_page" else "search snippet only; page not fetched"
-            record += f"- {url} ({kind})\n"
-        if len(cited) > 16:
-            record += "Additional cited sources omitted from this record (16-source display limit).\n"
-        return answer + record
+            warning = ("Web attribution warning: no successfully retrieved source is cited. "
+                       "The answer below is unverified by this turn's retrieval results.\n\n")
+        record = "\n\nWeb source attribution (host record; provenance, not fact checking):\n"
+
+        def section(title, entries):
+            nonlocal record
+            if entries:
+                record += title + "\n"
+                for url, label in list(entries.items())[:16]:
+                    display = url[:MAX_URL] + (" [URL truncated]" if len(url) > MAX_URL else "")
+                    record += f"- {display}" + (f" ({label})" if label else "") + "\n"
+                if len(entries) > 16:
+                    record += "Additional links omitted from this section (16-link display limit).\n"
+
+        section("Retrieved sources cited in this answer (untrusted evidence):", {
+            url: "fetched page" if kind == "fetched_page" else "search snippet only; page not fetched"
+            for url, kind in cited.items()})
+        section("Failed retrieval URLs mentioned (not retrieved evidence):", failures)
+        section("Other links mentioned (unverified; not returned by this turn's tools):", other)
+        if not cited and self.sources:
+            record += "Successful tool results were available but were not cited; they do not verify this answer.\n"
+        if not self.sources:
+            record += "No successful retrieval sources were returned this turn.\n"
+        return warning + answer + record

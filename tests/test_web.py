@@ -36,6 +36,153 @@ def deadline():
     return time.monotonic() + 2
 
 
+class SourceAttributionTests(unittest.TestCase):
+    def sources(self, url=URL, kind="fetched_page"):
+        sources = web.Sources()
+        sources.record({"url": url, "source_type": kind})
+        return sources
+
+    def record(self, answer):
+        return answer.split("Web source attribution (host record; provenance, not fact checking):", 1)[1]
+
+    def test_valid_fetched_citation_and_host_provenance(self):
+        sources = self.sources()
+        result = sources.attribute("Answer: " + URL)
+        self.assertIn(URL + " (fetched page)", self.record(result))
+        self.assertNotIn("warning", result)
+        # A later snippet cannot downgrade an actual page read.
+        sources.record({"url": URL, "source_type": "search_snippet"})
+        self.assertIn("(fetched page)", self.record(sources.attribute(URL)))
+
+    def test_snippet_only_despite_model_claim_of_page_read(self):
+        result = self.sources(kind="search_snippet").attribute("I fetched and read " + URL)
+        self.assertIn("search snippet only; page not fetched", self.record(result))
+        self.assertNotIn("(fetched page)", self.record(result))
+
+    def test_markdown_punctuation_balanced_parentheses_and_autolinks(self):
+        for url, text in [(URL, f"See [page]({URL}), then cook."),
+                          (URL, f"See <{URL}>."),
+                          (URL, f"See {URL};"),
+                          (URL + "_(food)", f"See [food]({URL}_(food)).")]:
+            with self.subTest(text=text):
+                record = self.record(self.sources(url).attribute(text))
+                self.assertIn(url + " (fetched page)", record)
+                self.assertNotIn("Other links", record)
+
+    def test_fragment_is_same_retrieved_document(self):
+        result = self.sources().attribute(f"[Ingredients]({URL}#ingredients)")
+        self.assertIn(URL + " (fetched page)", self.record(result))
+        self.assertNotIn("warning", result)
+
+    def test_encoding_normalization_is_conservative(self):
+        for retrieved, cited in [
+            ("https://example.com/caf%C3%A9?q=%7Efood", "https://EXAMPLE.COM:443/café?q=~food#steps"),
+            (URL + "/%7euser", URL + "/~user"),
+            (URL + "/%2F", URL + "/%2f"),
+            (URL + ".", URL + "."),
+        ]:
+            with self.subTest(cited=cited):
+                result = self.sources(retrieved).attribute(cited)
+                self.assertIn(retrieved + " (fetched page)", self.record(result))
+                self.assertNotIn("warning", result)
+        result = self.sources(URL + "/a%2Fb").attribute(URL + "/a/b")
+        self.assertIn("no successfully retrieved source is cited", result)
+
+    def test_distinct_prefix_urls_are_not_evidence(self):
+        for extra in ("-other", "/other", ".extra"):
+            with self.subTest(extra=extra):
+                result = self.sources().attribute(URL + extra)
+                self.assertIn("no successfully retrieved source is cited", result)
+                self.assertNotIn("(fetched page)", self.record(result))
+                self.assertIn("Other links mentioned", self.record(result))
+
+    def test_query_strings_remain_part_of_identity(self):
+        retrieved = URL + "?a=1&b=2"
+        for cited in (URL, URL + "?a=1&b=3", URL + "?b=2&a=1", URL + "?a=1&b=2&c=3"):
+            with self.subTest(cited=cited):
+                result = self.sources(retrieved).attribute(cited)
+                self.assertIn("no successfully retrieved source is cited", result)
+                self.assertNotIn("(fetched page)", self.record(result))
+        self.assertIn(retrieved + " (fetched page)",
+                      self.record(self.sources(retrieved).attribute(f"[page]({retrieved}).")))
+        result = self.sources(retrieved).attribute(f"[different query]({retrieved};)")
+        self.assertIn("no successfully retrieved source is cited", result)
+
+    def test_unrelated_link_does_not_discard_valid_answer(self):
+        answer = f"Useful answer [{URL}]({URL}). Supplement: https://other.example/info."
+        result = self.sources().attribute(answer)
+        self.assertTrue(result.startswith(answer))
+        record = self.record(result)
+        self.assertIn(URL + " (fetched page)", record)
+        self.assertIn("Other links mentioned (unverified", record)
+        self.assertIn("- https://other.example/info\n", record)
+
+    def test_only_unverified_urls_or_no_citations_get_explicit_fallback(self):
+        for answer in ("I verified https://other.example/info", "A recipe without links"):
+            with self.subTest(answer=answer):
+                result = self.sources().attribute(answer)
+                self.assertTrue(result.startswith("Web attribution warning:"))
+                self.assertIn(answer, result)
+                self.assertNotIn("(fetched page)", self.record(result))
+                self.assertIn("available but were not cited", result)
+
+    def test_failed_fetch_alongside_successful_evidence(self):
+        sources = self.sources()
+        failed = "https://failed.example/page"
+        sources.failure("web_fetch", {"url": failed})
+        result = sources.attribute(f"Use {URL}. Retrieval failed for [{failed}]({failed}#part).")
+        record = self.record(result)
+        self.assertIn(URL + " (fetched page)", record)
+        self.assertIn("Failed retrieval URLs mentioned", record)
+        self.assertNotIn(failed + " (fetched page)", record)
+        self.assertNotIn("Other links", record)
+
+    def test_failed_fetch_of_search_result_remains_snippet_only(self):
+        sources = self.sources(kind="search_snippet")
+        sources.failure("web_fetch", {"url": URL})
+        record = self.record(sources.attribute("I read the page: " + URL))
+        self.assertIn("search snippet only; page not fetched", record)
+        self.assertIn("Failed retrieval URLs mentioned", record)
+        self.assertNotIn("(fetched page)", record)
+
+    def test_source_record_display_is_bounded(self):
+        sources = web.Sources()
+        urls = [f"https://example.com/{i}" for i in range(17)]
+        sources.record({"results": [{"url": url, "source_type": "fetched_page"} for url in urls]})
+        record = self.record(sources.attribute(" ".join(urls)))
+        self.assertEqual(record.count("(fetched page)"), 16)
+        self.assertIn("16-link display limit", record)
+
+    def test_failed_or_empty_retrieval_and_no_web_turn(self):
+        answer = "I read https://failed.example/page"
+        sources = web.Sources()
+        self.assertEqual(sources.attribute(answer), answer)  # ordinary no-web turn
+        sources.failure("web_fetch", {"url": "https://failed.example/page"})
+        result = sources.attribute(answer)
+        self.assertIn("no successfully retrieved source is cited", result)
+        self.assertIn("No successful retrieval sources", result)
+        self.assertIn("Failed retrieval URLs mentioned", result)
+        sources = web.Sources()
+        sources.record({"results": []})
+        self.assertIn("No successful retrieval sources", sources.attribute("No results"))
+
+    def test_recipe_with_multiple_links_preserves_content_and_provenance(self):
+        sources = self.sources(URL + "/guacamole")
+        sources.record({"results": [{"url": "https://snippet.example/recipe",
+                                     "source_type": "search_snippet"}]})
+        answer = ("Guacamole: mash 2 avocados with lime, salt, onion and cilantro.\n"
+                  f"Recipe: [Guacamole]({URL}/guacamole#recipe).\n"
+                  "Also [search result](https://snippet.example/recipe), "
+                  "[tips](https://extra.example/tips) and https://extra.example/video.")
+        result = sources.attribute(answer)
+        self.assertTrue(result.startswith(answer))
+        record = self.record(result)
+        self.assertIn(URL + "/guacamole (fetched page)", record)
+        self.assertIn("https://snippet.example/recipe (search snippet only; page not fetched)", record)
+        self.assertIn("- https://extra.example/tips\n", record)
+        self.assertIn("- https://extra.example/video\n", record)
+
+
 class ReadableHTMLTests(unittest.TestCase):
     def extract(self, html):
         return web.readable(html.encode(), "text/html")[0]
@@ -351,6 +498,21 @@ def reply(name, **args):
 
 
 class ToolLoopTests(unittest.TestCase):
+    def test_recipe_search_fetch_and_supplementary_link_through_tool_loop(self):
+        answer = ("Mash avocados with lime and salt. "
+                  f"[Recipe]({URL}#ingredients); "
+                  "optional tips: https://other.example/tips.")
+        responses = [reply("web_search", query="guacamole recipe"), reply("web_fetch", url=URL),
+                     {"done": True, "message": {"content": answer}}]
+        results = [{"results": [{"url": URL, "source_type": "search_snippet", "snippet": "Avocado recipe"}]},
+                   {"url": URL, "source_type": "fetched_page", "text": "Mash avocados, lime, salt."}]
+        with patch.object(self.backend, "_request", side_effect=responses), \
+             patch.object(self.tools, "execute", side_effect=results):
+            result = self.backend.chat([{"role": "user", "content": "Find a guacamole recipe and format it here"}])
+        self.assertTrue(result.startswith(answer))
+        self.assertIn(URL + " (fetched page)", result)
+        self.assertIn("Other links mentioned (unverified", result)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -431,15 +593,14 @@ class ToolLoopTests(unittest.TestCase):
         sources = web.Sources()
         sources.record({"source_type": "search_snippet", "url": URL})
         self.assertIn("search snippet only", sources.attribute("Snippet suggests X: " + URL))
-        with self.assertRaisesRegex(RuntimeError, "omitted"):
-            sources.attribute("Invented answer https://invented.example/")
-        with self.assertRaisesRegex(RuntimeError, "not returned"):
-            sources.attribute("Supported " + URL + " plus invented https://invented.example/")
+        self.assertIn("no successfully retrieved source is cited",
+                      sources.attribute("Invented answer https://invented.example/"))
+        self.assertIn("Other links mentioned (unverified",
+                      sources.attribute("Supported " + URL + " plus invented https://invented.example/"))
         responses = [reply("web_fetch", url=URL), {"done": True, "message": {"content": "No citation"}}]
         with patch.object(self.backend, "_request", side_effect=responses), \
              patch.object(self.tools, "execute", return_value={"source_type": "fetched_page", "url": URL}):
-            with self.assertRaisesRegex(RuntimeError, "omitted"):
-                self.backend.chat([])
+            self.assertIn("no successfully retrieved source is cited", self.backend.chat([]))
         batch = reply("guest_read", path="existing")
         batch["message"]["tool_calls"] *= 17
         with patch.object(self.backend, "_request", return_value=batch), patch.object(self.tools, "execute") as execute:

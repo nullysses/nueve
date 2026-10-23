@@ -1,5 +1,26 @@
 # Live validation — 2026-10-22
 
+## Development restart supervisor — 2026-10-23
+
+Added `python3 -m tools.session` and the served `start.rc` guest installer.
+The host supervises setup/bridge/backend startup, gates backend launch on a
+verified guest mount, reuses a matching VM/setup process, and leaves QEMU
+running on shutdown. The guest installer saves `nueve` for subsequent boots.
+
+Automated validation: `python3 -m unittest discover -s tests -v` — **76 tests
+pass, no skips**, including the four isolated FUSE mount checks and seven new
+startup checks. New coverage includes exact VM/disk matching, setup reuse and
+refusal of unrelated services, prompt failure detection, cleanup without VM
+termination, a real supervised subprocess, the new installation asset over 9P,
+and unique root-file QIDs. `git diff --check` passes.
+
+The VM and live services were not started, stopped or modified by this check;
+no live inference was invoked. The complete `start.rc` installer has not yet
+been executed in the rebooted guest. Its first installation still needs the
+documented manual rio bootstrap; later boots use the saved guest launcher.
+Existing services must load the new code to serve `start.rc`; the supervisor
+can upgrade an exact identified local echo setup process automatically.
+
 Host: Debian `itztli`. Guest: running QEMU 9front, rio window 19, label `agent9`.
 
 * `ollama list` returned `qwen3:4b-instruct-2507-q4_K_M` (ID `0edcdef34593`).
@@ -323,3 +344,182 @@ reviewer's separate environment denied FUSE mounting during setup; that result
 is an environmental restriction, not evidence of an extractor failure. No
 live inference, rio interaction or live Brave search was repeated for this fix.
 Running services and guest files were left untouched.
+
+## Restart-session repair — window export and guest input (2026-10-23)
+
+Redirected the optional window listener's stderr to `/tmp/nueve-export.log`.
+Live repair replaced only the identified window listener, preserving the
+workspace mount and host services. A fresh 9P connection succeeded and added
+zero `incoming call` messages to the exported window transcript. Corrected the
+saved launcher's owner write permission so repeated installation can replace
+the earlier read-only copy; guest `cmp` verified the installed script matches
+the updated repository asset.
+
+Live UI retry: changing focus and injecting `kbdtap` characters did not launch
+rio. Paced characters through the guest `/dev/kbdin` did launch nested rio in
+the existing window 6. The captured screen showed its desktop; rio PID 6112's
+namespace contained `mount /srv/rio.glenda.338 /mnt/wsys 6`, confirming the
+original window was used. Temporary guest diagnostic files were removed.
+This was a manual development-input test, not a change to the AI filesystem
+protocol or a durable repair of `tools.rio_input` for arbitrary window focus.
+The chat client remained exited; no model inference was run in this check.
+
+Automated verification: `python3 -m unittest discover -s tests -v` — **76 tests
+passed**, including session startup and FUSE tests. These checks do not automate
+the live keyboard/rio interaction above.
+
+## Web attribution repair (2026-10-23)
+
+Root cause: `Sources.attribute()` mixed citation discovery with an all-or-nothing
+URL whitelist. Raw string/regex checks rejected ordinary fragments and URL
+spellings, and any supplementary link could discard a useful answer. Missing
+citations also raised a hard error instead of communicating the evidence gap.
+
+The host now extracts normal Markdown, autolink and bare URLs and compares full,
+conservatively normalized identities. Fragments, default ports, hostname spelling
+and equivalent percent encoding are normalized; reserved escapes, path case and
+query contents/order remain distinct. No prefix matching or network lookup is
+used for attribution. Literal URL spelling takes precedence over bare-prose
+punctuation removal; explicit link destinations retain punctuation as URL data.
+
+Answers are preserved with a bounded host-generated record separating cited
+successful retrieval sources (fetched pages versus snippet-only evidence), failed
+fetch URLs mentioned, and unverified other links. A search result whose page
+fetch failed remains snippet-only and also has its failed attempt recorded.
+Model claims do not affect these labels. If no successful source is cited,
+a leading warning explicitly marks the answer unverified by this turn's tool
+results, including failed-only/empty retrieval. Uncited available sources are
+not falsely attached as supporting evidence. Ordinary turns without web calls
+retain their previous output behavior.
+
+Added **15 regression tests** covering fetched and snippet citations, model
+overclaims, Markdown punctuation and balanced parentheses, autolinks, fragments,
+Unicode/percent encoding and reserved separators, prefix collisions, query
+mismatches, supplementary links, missing citations, failed fetches (including a
+failed fetch of a search result), empty results, record limits, and a multi-link
+guacamole recipe. A fake search → fetch → final-answer Ollama tool-loop test
+confirms the recipe content survives with separate fetched and unverified links.
+Updated earlier hard-failure expectations to assert the explicit fallback.
+
+Automated: `python3 -m unittest discover -s tests -v` — **91 tests passed, no
+skips**, including existing SSRF/DNS/redirect/TLS limits, tool budgets/deadlines,
+guest mutation isolation, FUSE mount identity, capacity and process cleanup.
+`git diff --check` passed. An initial sandboxed web-test attempt could not create
+local HTTP/9P fixture sockets (`PermissionError: Operation not permitted`);
+the web tests and full suite passed with the required local socket/FUSE access.
+That setup restriction was environmental, not an attribution failure.
+
+No live Brave search, Qwen/Codex inference, or rio validation was performed for
+this repair. Running services were not reloaded or reconfigured. The source
+record checks provenance, not factual support or whether a mentioned source was
+actually used in reasoning. The extractor is not a complete Markdown parser;
+ambiguous bare URLs ending in punctuation should use explicit Markdown or
+autolink destinations. Display remains bounded to 16 links per category with
+explicit omission/truncation markers. No networking/security or guest protocol
+changes were made.
+
+## Milestone 4 — native rio windows (2026-10-23)
+
+Implemented opt-in Qwen `window_open` and `window_show_file`, dispatched through
+an exclusive per-conversation 9P executor file. The native client forks the
+executor in its inherited rio namespace. It creates a new native window using
+rio's `new` attach specifier, obtains that window's real ID, and starts fixed
+interactive rc. For display, Debian reads an authorized text snapshot through
+GuestFiles; the guest writes and verifies only the newly created window's text.
+No SSH, keyboard/mouse automation, arbitrary guest commands, new networking
+protocol, or expanded guest write scope is introduced. The host session enables
+the feature for Qwen; Codex explicitly advertises it as unavailable.
+
+Automated: `python3 -m unittest discover -s tests -v` — **107 tests passed, no
+skips**, including **16 new window tests**. Fake guest executors use actual local
+9P sockets and cover dispatch, exclusive registration, matching/stale/malformed
+acks, IDs, byte offsets and a 65536-byte snapshot, unchanged source files,
+invalid dimensions and arguments, escaping paths, links, binary/oversize files,
+disconnect/recovery, repeated operations, absent/disabled executors, per-channel
+and global capacity, web isolation/call budgets, concurrent conversation routing,
+and cancellation/deadline/shutdown cleanup. Existing Codex process cleanup,
+mount-identity/FUSE/deep-walk, backend selection, file tools, web defenses and
+source-attribution tests remain passing. `git diff --check` passed.
+
+Live evidence so far is deliberately narrower than automated coverage:
+
+- `ollama list` confirmed the installed model
+  `qwen3:4b-instruct-2507-q4_K_M`. A separate Qwen server was started on 5648
+  using the existing verified workspace, with `--windows --web-fetch`. Existing
+  servers, conversations, workspace exports and windows were not replaced.
+- The user identified target shell `rc 23669` and launched the updated client.
+  Guest compilation succeeded; its executor was independently observed through
+  `/<id>/capabilities` as connected. The optional development window export was
+  hung up and was not used to implement or bootstrap window operations.
+- A host-submitted natural-language request over 9P asked Qwen to open a window.
+  The model called `window_open`. The guest returned failure because the first
+  parser mishandled rio's space-padded `/dev/winid`. Qwen reported failure; this
+  is **not a successful live window-creation validation**. The parser was fixed
+  to tokenize and validate the padded ID, and the error path remains recorded.
+- The user rebuilt the native client and confirmed `rio window executor started`.
+  Conversation 2 independently reported a connected executor. Installed `rio(1)`
+  and `rio(4)` were copied through the scoped workspace and inspected (23541
+  characters combined); their documented `new` attach/`-pid` behavior matches
+  the executor. Upstream rio source, including `xfid.c`'s padded `Qwinid` format,
+  was also inspected. See `LESSONS.md` for exact commands.
+
+Successful live retry after rebuilding: host-submitted 9P requests in the fresh
+native conversation 2 were exactly `Open a new window.` and
+`Show me /usr/glenda/nueve/guacamole_recipe.txt in a new window.` Qwen invoked the
+corresponding tools; host logs reported `agent tool window_open ok=True` and
+`agent tool window_show_file ok=True`. These statuses follow matching native
+acknowledgments, not inference from the assistant's prose. The rebuilt guest
+acknowledges only after reading the new ID, comparing any displayed snapshot to
+the new window's text, and successful interactive rc exec. The file-display
+response reported window ID 8; IDs are local to that rio instance.
+
+The existing recipe was independently read through GuestFiles before and after:
+697 bytes, SHA-256
+`d6eb8372240e18ce200884ed25319d7a5b9b3c3c6088d8ba898ccbbd750f15dc`, unchanged.
+Both turns finished with conversation status `2 done`. These were real local
+Qwen inference and native guest operations, submitted by a Debian diagnostic
+client over 9P while the rio client executor was connected. They were **not**
+keystrokes injected into rio or claims that the questions were typed there.
+The existing combined server on 5645 still served `codex` and `ollama` afterward.
+The temporary installed-manual copy was removed through the verified pinned
+workspace descriptor; the recipe and other user files were kept.
+
+Human rio-client validation: the user then entered both natural-language
+requests through the native client and explicitly confirmed: “Both requests
+work; contents and controls are correct; existing windows/chat still work.”
+The requested checks included appearance, matching recipe contents, scrolling,
+resizing and closing. This is user-reported manual evidence, separate from host
+acknowledgments and automated tests; the agent did not automate mouse input or
+inspect pixels to assert those controls. Core live acceptance is confirmed.
+
+A subsequent source review of rio's `wind.c` found that text/console writes can
+pause beyond the visible viewport when scrolling is off. The native `show`
+attachment now adds `-scroll` so larger snapshots load without human input.
+The small recipe validation predates this final flag addition. The user rebuilt
+again, and fresh conversation 3 was observed idle with a connected executor.
+A host-created temporary fixture was exactly **65536 bytes**, including an `é`
+whose UTF-8 bytes cross the guest's 4096-byte write boundary. Qwen was asked to
+show that path with `window_show_file`, without reading/quoting it into model
+context. The host logged `agent tool window_show_file ok=True`; the native
+text readback and rc-exec acknowledgment completed, and status was `1 done`.
+The fixture was independently read back unchanged (SHA-256
+`630f565d86aacc7bc27f433a781cf07d1046c83f5798ce0b21c9c1120af59edf`), then removed
+through the verified workspace descriptor. Its rendered window was left intact
+under human control. This exercises actual large-file transport, scrolling and
+UTF-8 preservation, separately from the fake-executor boundary test. The model
+reported requested geometry; actual clamped dimensions were not independently
+measured and are not asserted here.
+
+The core rio-client and manual-control acceptance checks are complete with the
+user's confirmation; the final large-file native change was also live-tested.
+A separate nested-rio live test was not performed: namespace targeting follows
+the inherited `$wsys` and documented new-attach semantics, rather than a cached
+outer window ID.
+
+Limitations: UTF-8 regular-file snapshots only (65536 bytes), no live file updates,
+no resize/delete/model shell tools, no Codex window integration, and no persistent
+window registry. Creation can outlive cancellation; a timed-out delivered request
+has unknown outcome and must not be retried automatically. The local trusted-guest
+assumption of the existing 9P service is unchanged. The isolated 5648 test service
+is left available for the rebuilt client; it is separate from normal session
+services and does not enable Brave search or paid inference.
