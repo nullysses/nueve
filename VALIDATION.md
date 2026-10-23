@@ -35,3 +35,27 @@ The final client was left running in the `agent9` window.
 Automated validation: `python3 -m unittest discover -s tests -v` — 9 tests pass,
 including real TCP 9P exchanges, a flushed blocking read, and model deadline
 errors surfaced through 9P while the connection remains usable.
+
+## Codex milestone — automated validation only
+
+The repository instructions, architecture, implementation, guest client, and
+existing tests were inspected before changes. `origin/master` matched the local
+initial commit. There were no additional `AGENTS.md` instructions or checked-in
+roadmap files; the requested milestone scope came from the task description.
+
+Checked the official Codex non-interactive, CLI, and configuration documentation
+and the locally installed CLI (`codex-cli 0.163.0`, `codex --help`,
+`codex exec --help`). CLI help was inspected without invoking model inference.
+
+`python3 -m unittest discover -s tests -v` passes all 19 tests: the original nine
+and ten Codex/startup tests, with subcases for failures and output limits. Tests
+use fake executables, including real Linux subprocess trees and TCP 9P exchanges.
+They verify timeout/output cleanup, SIGKILL escalation, reaping of detached
+children/grandchildren, unrelated-process isolation, full message context,
+final-only responses, authentication/nonzero/empty-output errors, and accurate
+capacity accounting after cancellation.
+
+No live Codex model request or new live 9front/rio validation was performed for
+this milestone. The Qwen/rio interaction above belongs to the earlier Ollama
+implementation and is not evidence of a live Codex round trip. The native guest
+client and filesystem protocol did not change.

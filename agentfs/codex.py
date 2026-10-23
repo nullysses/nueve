@@ -1,0 +1,125 @@
+"""One-shot Codex CLI adapter for the Debian host (Linux, stdlib only)."""
+import json
+import math
+import os
+from pathlib import Path
+import selectors
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+from .protocol import MAX_RESPONSE
+
+MAX_STDOUT = MAX_RESPONSE - 1  # protocol adds a trailing newline
+MAX_STDERR = 65536
+MAX_CONTEXT = 4 * 1024 * 1024
+
+
+class Codex:
+    def __init__(self, workdir, executable="codex", model=None, timeout=120,
+                 max_stdout=MAX_STDOUT, max_stderr=MAX_STDERR):
+        if not workdir or not Path(workdir).is_absolute() or not Path(workdir).is_dir():
+            raise ValueError("Codex workdir must be an explicit existing absolute directory")
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("Codex timeout must be finite and positive")
+        if not 0 < max_stdout <= MAX_STDOUT or not 0 < max_stderr <= MAX_STDERR:
+            raise ValueError("invalid Codex output limits")
+        if sys.platform != "linux":
+            raise ValueError("Codex backend requires the Linux host")
+        self.workdir = str(Path(workdir).resolve())
+        self.executable, self.model, self.timeout = executable, model, timeout
+        self.max_stdout, self.max_stderr = max_stdout, max_stderr
+
+    def chat(self, messages):
+        # JSON preserves roles, order, Unicode, and multiline content without
+        # letting prompt text become argv or shell syntax. No resume/session ID.
+        prompt = ("Answer the latest user message in the following Nueve conversation. "
+                  "Use earlier messages as conversation context. Return only your final "
+                  "answer to the user.\nConversation (JSON):\n"
+                  + json.dumps(messages, ensure_ascii=False)).encode("utf-8")
+        if len(prompt) > MAX_CONTEXT:
+            raise RuntimeError("Codex context exceeds 4 MiB limit")
+        executable = shutil.which(self.executable)
+        if executable is None:
+            raise RuntimeError(f"Codex CLI not found or not executable: {self.executable}")
+        executable = os.path.abspath(executable)
+        argv = [executable, "exec", "--ignore-user-config", "--ephemeral",
+                "--sandbox", "read-only", "--cd", self.workdir,
+                "--skip-git-repo-check", "--color", "never",
+                "-c", 'approval_policy="never"', "-c", 'web_search="disabled"']
+        if self.model:
+            argv += ["--model", self.model]
+        argv.append("-")
+        deadline = time.monotonic() + self.timeout
+        try:
+            runner = str(Path(__file__).with_name("_codex_runner.py"))
+            proc = subprocess.Popen([sys.executable, runner, *argv], cwd=self.workdir, shell=False,
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, start_new_session=True)
+        except OSError as exc:
+            raise RuntimeError(f"Cannot start Codex CLI: {exc}") from exc
+        try:
+            stdout, stderr = self._exchange(proc, prompt, deadline)
+            if proc.returncode:
+                detail = " ".join(stderr.decode("utf-8", errors="replace").split())
+                detail = "".join(c for c in detail if c.isprintable())[-384:]
+                raise RuntimeError(f"Codex exited with status {proc.returncode}: {detail or 'no diagnostics'}")
+            try:
+                answer = stdout.decode("utf-8")
+            except UnicodeDecodeError:
+                raise RuntimeError("Codex final response is not valid UTF-8") from None
+            if not answer.strip():
+                raise RuntimeError("Codex returned an empty final response")
+            return answer
+        finally:
+            try:
+                # SIGTERM asks the private subreaper to terminate its entire
+                # tree, escalate after 200 ms, and reap even detached children.
+                # Wait for that cleanup before releasing backend capacity.
+                if proc.poll() is None:
+                    proc.send_signal(signal.SIGTERM)
+                proc.wait()
+            finally:
+                for stream in (proc.stdin, proc.stdout, proc.stderr):
+                    stream.close()
+
+    def _exchange(self, proc, prompt, deadline):
+        buffers = {"stdout": bytearray(), "stderr": bytearray()}
+        limits = {"stdout": self.max_stdout, "stderr": self.max_stderr}
+        offset = 0
+        with selectors.DefaultSelector() as selector:
+            for stream, name in ((proc.stdin, "stdin"), (proc.stdout, "stdout"),
+                                 (proc.stderr, "stderr")):
+                os.set_blocking(stream.fileno(), False)
+                selector.register(stream, selectors.EVENT_WRITE if name == "stdin"
+                                  else selectors.EVENT_READ, name)
+            while selector.get_map() or proc.poll() is None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise RuntimeError("Codex execution deadline exceeded")
+                for key, _ in selector.select(min(remaining, 0.05)):
+                    stream, name = key.fileobj, key.data
+                    if name == "stdin":
+                        try:
+                            offset += os.write(stream.fileno(), prompt[offset:offset+4096])
+                        except BrokenPipeError:
+                            offset = len(prompt)
+                        except BlockingIOError:
+                            continue
+                        if offset == len(prompt):
+                            selector.unregister(stream)
+                            stream.close()
+                    else:
+                        try:
+                            data = os.read(stream.fileno(), min(8192, limits[name] - len(buffers[name]) + 1))
+                        except BlockingIOError:
+                            continue
+                        if not data:
+                            selector.unregister(stream)
+                            continue
+                        if len(buffers[name]) + len(data) > limits[name]:
+                            raise RuntimeError(f"Codex {name} exceeds {limits[name]} byte limit")
+                        buffers[name].extend(data)
+            return bytes(buffers["stdout"]), bytes(buffers["stderr"])

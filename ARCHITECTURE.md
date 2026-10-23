@@ -27,6 +27,12 @@ for the prototype and installation/testing; the new agent never reads rio text.
   completion/error state, cancellation, history; no 9P wire operations.
 * `agentfs/backends.py`: configurable backend contract, local Ollama HTTP adapter,
   deterministic echo adapter for independent tests.
+* `agentfs/codex.py`: optional host-side `Backend.chat(messages)` adapter using
+  bounded, one-shot `codex exec`, a configured cwd, read-only sandbox, and final
+  stdout text. The protocol and transport are unchanged.
+* `agentfs/_codex_runner.py`: private per-invocation Linux supervisor; a child
+  subreaper which terminates/reaps the CLI and descendants, including helpers
+  that create separate sessions. No shell or Codex conversation state lives here.
 * `guest/client.c`: native 9front C client using open/read/write and libbio.
   It reads the window console and prints responses to the same rio window.
 
@@ -35,3 +41,17 @@ is displayed as text and is never interpreted as a command. The filesystem
 exports only agent files and two fixed installation assets, never a host path or
 shell endpoint. Loopback binding is intentional: this initial unauthenticated
 service is for this local QEMU guest, not a multi-user or public network service.
+
+Codex selection is server-wide and does not alter any filesystem files or
+operations. Nueve's history is supplied once as JSON context to each fresh CLI
+run; `--ephemeral` prevents a second persistent Codex session history. Model
+commands use an explicit read-only sandbox. The configured working directory is
+a context root, not read isolation from the rest of the host. Authentication,
+inference network access, and CLI state stay with the Debian user.
+
+The synchronous backend runs in the existing bounded worker slot. User
+cancellation abandons its result without cancelling that worker. Codex enforces
+its own invocation deadline and output limits; the slot is held until the
+supervisor has terminated/reaped the process tree, even if the protocol has
+already returned a cancellation or timeout error. The default Ollama behavior
+and the original polling prototype remain unchanged.

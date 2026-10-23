@@ -1,10 +1,11 @@
 import argparse
 import asyncio
 import logging
+import math
 import os
 import subprocess
 
-from .backends import Echo, Ollama
+from .backends import Codex, Echo, Ollama
 from .ninep import serve
 from .protocol import Agent
 
@@ -22,15 +23,28 @@ async def main():
     p = argparse.ArgumentParser(description="Serve a scoped agent filesystem over 9P2000")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=5640)
-    p.add_argument("--backend", choices=("ollama", "echo"), default=os.getenv("AGENT9_BACKEND", "ollama"))
+    p.add_argument("--backend", choices=("ollama", "echo", "codex"), default=os.getenv("AGENT9_BACKEND", "ollama"))
     p.add_argument("--model", default=os.getenv("AGENT9_MODEL"))
     p.add_argument("--ollama-url", default=os.getenv("AGENT9_OLLAMA_URL", "http://127.0.0.1:11434"))
     p.add_argument("--timeout", type=float, default=120)
+    p.add_argument("--codex-workdir", default=os.getenv("AGENT9_CODEX_WORKDIR"),
+                   help="explicit absolute directory Codex may inspect (required for Codex)")
+    p.add_argument("--codex-cli", default=os.getenv("AGENT9_CODEX_CLI", "codex"),
+                   help="Codex executable path or command name, without arguments")
     args = p.parse_args()
-    if args.timeout <= 0:
-        p.error("timeout must be positive")
-    model = args.model or (discover_model() if args.backend == "ollama" else "echo")
-    backend = Echo() if args.backend == "echo" else Ollama(model, args.ollama_url, args.timeout)
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        p.error("timeout must be finite and positive")
+    if args.backend == "codex":
+        try:
+            backend = Codex(args.codex_workdir, args.codex_cli, args.model, args.timeout)
+        except (ValueError, OSError) as exc:
+            p.error(str(exc))
+        model = args.model or "CLI default"
+    elif args.backend == "echo":
+        backend, model = Echo(), args.model or "echo"
+    else:
+        model = args.model or discover_model()
+        backend = Ollama(model, args.ollama_url, args.timeout)
     server = await serve(Agent(backend, args.timeout), args.host, args.port)
     logging.warning("agent9 listening on %s:%s backend=%s model=%s", args.host, args.port, args.backend, model)
     async with server:

@@ -1,8 +1,10 @@
 # 9agent
 
-A native rio conversation with a Debian-hosted model, through a synthetic
+A native rio conversation with a Debian-hosted model backend, through a synthetic
 9P2000 filesystem. Python 3.10+ standard library on Debian; standard 9front tools
-and its C compiler in the guest. No Python packages, paid API, SSH, or web UI.
+and its C compiler in the guest. No Python packages, SSH, or web UI are required.
+Ollama and echo run locally without paid inference; the optional Codex backend
+uses the Debian user's Codex account and its applicable usage/billing limits.
 
 The original transcript-polling `agent9.py` is unchanged. See
 [ARCHITECTURE.md](ARCHITECTURE.md) for the inspected baseline and component split.
@@ -31,6 +33,97 @@ Configuration: `--backend`, `--model`, `--ollama-url`, `--timeout`, `--host`,
 `AGENT9_OLLAMA_URL`. The `Backend.chat(messages)` contract allows another adapter
 without changing the filesystem or guest client. The Ollama adapter uses
 [POST /api/chat](https://docs.ollama.com/api/chat) with non-streamed responses.
+
+## Codex backend (first Nueve roadmap milestone)
+
+On Debian, install the official Codex CLI and authenticate **as the user running
+the server**, before starting Nueve. Check `codex --version`, `codex exec --help`,
+and `codex login status`; use `codex login` if necessary. The implementation's
+flags were checked against CLI **0.163.0** and the current official
+[non-interactive guide](https://developers.openai.com/codex/noninteractive),
+[CLI reference](https://developers.openai.com/codex/cli/reference), and
+[configuration reference](https://developers.openai.com/codex/config-reference).
+Older CLIs lacking these flags will fail the request rather than weaken the
+sandbox. Authentication is never requested through rio or the agent filesystem.
+
+```sh
+python3 -m agentfs --backend codex --codex-workdir "$PWD" --timeout 120
+```
+
+Select an account-accessible Codex model explicitly with `--model MODEL_ID` if
+desired. Without it, Codex uses its built-in default; Nueve does not discover an
+Ollama model when selecting Codex. An existing `AGENT9_MODEL` also applies, so
+clear it if it still names Qwen. An alternate CLI executable can be selected
+with `--codex-cli /absolute/path/to/codex`. That option accepts one executable,
+not a command string or extra flags. `AGENT9_CODEX_WORKDIR` and
+`AGENT9_CODEX_CLI` provide the same settings, and `AGENT9_BACKEND=codex` selects
+the backend through the environment.
+
+The working directory must be an explicitly configured, existing absolute path.
+Nueve uses it for both the subprocess cwd and Codex's `--cd` workspace root.
+The child invocation is equivalent to this command, with the complete prompt
+supplied on stdin (Nueve itself uses an argument list with **no shell**):
+
+```sh
+codex exec --ignore-user-config --ephemeral --sandbox read-only \
+  --cd /absolute/working/directory --skip-git-repo-check --color never \
+  -c 'approval_policy="never"' -c 'web_search="disabled"' -
+```
+
+Each call is a fresh one-shot run. Nueve serializes the supplied message history
+as a JSON transcript, preserving roles, order, Unicode, and multiline content,
+and asks Codex to answer the latest user message. It never runs `resume`, passes
+a Codex session ID, or layers a second persistent conversation onto Nueve's
+history. `--ephemeral` disables Codex session rollout persistence. User Codex
+configuration is ignored to avoid inheriting a personal profile; authentication
+still uses the normal `CODEX_HOME`. Trusted project instructions/configuration
+and managed Codex requirements can still apply.
+
+Only Codex's final assistant text on stdout becomes `response`. Progress on
+stderr is kept separate and discarded on success. On nonzero exit, a bounded
+stderr diagnostic is included in the existing `error`/`Rerror` path. Missing or
+unexecutable CLI, authentication errors, empty/invalid UTF-8 answers, execution
+timeouts, and output overflow all fail the turn and do not enter history.
+No partial answer is returned as a successful turn.
+
+The adapter accepts up to 4 MiB of encoded conversation context and captures at
+most 262143 stdout bytes (allowing the protocol's trailing newline) and 64 KiB
+of stderr. Either output overflow ends the invocation. Nonblocking pipe I/O
+keeps the deadline effective even if the CLI stops reading stdin or closes its
+output pipes while continuing to run. `--timeout` bounds the invocation as well
+as the existing protocol wait. Cleanup allows 200 ms for termination before
+SIGKILL and then reaps the process tree. A private Linux supervisor acts as a
+child subreaper, so cleanup includes descendants which create new sessions and
+does not reap children of unrelated server jobs. Background helpers are also
+cleaned up after a successful CLI exit. Linux `/proc` and `prctl` child-subreaper
+support are prerequisites; this adapter is intended for the Debian host.
+
+**Cancellation retains its existing meaning:** `ctl cancel`, `ctl close`, and
+an interrupted response read abandon the relevant result/read; they do not
+immediately kill Codex. A running invocation finishes or reaches its own
+deadline, and its capacity slot stays occupied until execution and process
+cleanup finish. A late answer cannot update a cancelled conversation's history.
+An outer protocol timeout can report failure before child cleanup completes;
+the slot remains reserved during that cleanup. At most two backend jobs run.
+
+The read-only sandbox applies to model-generated local commands, with approval
+requests disabled. The workspace directory is a context root, **not a filesystem
+read jail**. Run under a Debian account with appropriate file access and a trusted
+working directory/configuration. Codex may inspect accessible host files and
+requires network access/authentication for inference; its own caches/auth state
+are separate from model command write permissions. There is no write-enabled
+mode or sandbox-bypass option in this adapter, and native web search is disabled.
+Per-conversation backend choice, web tools, streaming, and write-enabled tasks
+are outside this milestone.
+
+Mount and run the same native client using the instructions below; the guest
+needs no Codex binary, credentials, Python, or protocol changes. After changing
+the server backend, reconnect the guest as described below. A host-side smoke
+request, **which uses real account inference**, is:
+
+```sh
+python3 -m tools.p9client 'Reply with one short greeting.'
+```
 
 ## Start inside the agent9 rio window
 
@@ -107,8 +200,9 @@ to interrupt stalled filesystem operations. Keep the service deadline below the
 client's 150-second exchange limit.
 
 This initial filesystem has no authentication or encryption and is scoped to
-local trusted use. Keep the default loopback binding. It provides no shell,
-tool execution, or arbitrary host/guest files.
+local trusted use. Keep the default loopback binding. It exports agent files,
+not a shell endpoint or arbitrary host/guest files. The optional Codex backend
+may use its read-only local tools on Debian as described above.
 
 ## Verification
 
@@ -119,8 +213,12 @@ python3 -m tools.p9client 'Hello from the 9P diagnostic client'
 
 Tests cover the independent protocol, real 9P wire messages, mock Ollama HTTP,
 history, invalid requests, fragmented Unicode input, cancellation, flush,
-timeouts, and connection errors. See [VALIDATION.md](VALIDATION.md) for the live
-Qwen/rio result.
+timeouts, and connection errors. Codex tests use temporary fake executables and
+need no installed CLI, credentials, network inference, or payment. They cover
+arguments/context, final-only output, error/status over 9P, cancellation capacity,
+output limits, and termination/reaping of children and detached grandchildren.
+See [VALIDATION.md](VALIDATION.md) for the earlier live Qwen/rio result and the
+separate Codex milestone validation record.
 
 `tools.rio_input` is a one-shot installation/test helper for the old window
 export on port 1564. It selects the window labeled `agent9`, briefly opens rio's

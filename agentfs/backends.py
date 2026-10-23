@@ -1,8 +1,10 @@
-"""Model adapters. Only this module knows about Ollama's HTTP API."""
+"""Backend contract and adapters; Ollama's HTTP details stay in this module."""
 import json
 import urllib.error
 import urllib.request
 from typing import Protocol
+
+from .codex import Codex
 
 
 class Backend(Protocol):
