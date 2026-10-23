@@ -11,6 +11,7 @@ import sys
 import time
 
 from .protocol import MAX_RESPONSE
+from .registry import guest_capabilities
 
 MAX_STDOUT = MAX_RESPONSE - 1  # protocol adds a trailing newline
 MAX_STDERR = 65536
@@ -18,6 +19,8 @@ MAX_CONTEXT = 4 * 1024 * 1024
 
 
 class Codex:
+    backend_name = "codex"
+
     def __init__(self, workdir, executable="codex", model=None, timeout=120,
                  max_stdout=MAX_STDOUT, max_stderr=MAX_STDERR, files=None):
         if not workdir or not Path(workdir).is_absolute() or not Path(workdir).is_dir():
@@ -34,6 +37,19 @@ class Codex:
         self.files = files
         self.executable, self.model, self.timeout = executable, model, timeout
         self.max_stdout, self.max_stderr = max_stdout, max_stderr
+
+    def capabilities(self):
+        limits = {"context_bytes": MAX_CONTEXT, "stdout_bytes": self.max_stdout,
+                  "stderr_bytes": self.max_stderr, "timeout_seconds": self.timeout}
+        if self.files:
+            limits.update(file_bytes=65536, directory_entries=128)
+        return {"kind": "codex", "model": self.model,
+                "model_source": "configured" if self.model else "CLI default (not discovered)",
+                **guest_capabilities(self.files, native=True),
+                "host_operations": ["native read-only tools"] if not self.files else ["native tools"],
+                "permissions": {"sandbox": "workspace-write" if self.files else "read-only",
+                                "host_read_isolation": False, "web_search": False,
+                                "extra_writable_roots": []}, "limits": limits}
 
     def chat(self, messages):
         if self.files:

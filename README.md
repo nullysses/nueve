@@ -36,6 +36,61 @@ Configuration: `--backend`, `--model`, `--ollama-url`, `--timeout`, `--host`,
 without changing the filesystem or guest client. The Ollama adapter uses
 [POST /api/chat](https://docs.ollama.com/api/chat) with non-streamed responses.
 
+## One server, selectable backends
+
+`--backend` still selects the default, and without other options registers only
+that backend. Add `--enable-backend NAME` for each additional backend to expose
+(`codex`, `ollama`, or `echo`). The default is always registered; repeated names
+are deduplicated. For example, one writable server for both models:
+
+```sh
+ollama list
+python3 -m agentfs --backend codex --enable-backend ollama --port 5645 \
+  --guest-root "$PWD/.runtime/guest" --guest-path /usr/glenda/nueve \
+  --ollama-model qwen3:4b-instruct-2507-q4_K_M
+```
+
+First establish the scoped guest mount as described below. Use the exact Qwen
+identifier installed on your host. Omitting `--ollama-model` discovers it using
+`ollama list`. `--codex-model MODEL` optionally sets Codex's model; otherwise its
+CLI default is used and discovery reports `model: null`. Environment settings
+are `AGENT9_OLLAMA_MODEL` and `AGENT9_CODEX_MODEL`. Legacy `--model`/`AGENT9_MODEL`
+applies only to the default backend; a backend-specific option takes precedence.
+Enabling Codex without a guest mount requires `--codex-workdir` as before.
+Only enabled backends are initialized; registering one does not run inference
+or verify account/model availability. Invalid host configuration fails startup.
+
+Connect the rio client once:
+
+```rc
+rc /n/nueve-setup/chat.rc tcp!10.0.2.2!5645
+```
+
+The client displays its selected backend at startup. `/backends` lists registered
+names. `/backend` shows the current name and JSON capabilities. `/backend ollama`
+or `/backend codex` selects that backend for this conversation and prints the
+new selection. After a completed turn, use `/reset` before `/backend NAME`.
+Other conversations and their defaults are unaffected; no port change or
+reconnection is needed. Existing clients that never select a backend use the
+server default exactly as before.
+
+A switch requires no retained history, staged request bytes, open request
+writer, or active worker/cleanup. Rejected writes change no conversation state.
+Reset clears the request, history, answer, error, and status to idle, retaining
+the selected backend and sequence number. After cancellation or a deadline,
+reset may succeed while a worker is still finishing; selection must wait until
+that worker and cleanup exit. All backends share the same two job slots, even
+across reset, cancellation, closure, and new conversations.
+
+The registry is host-configured, bounded to 16 names, and fixed for the lifetime
+of the server. Guest operations select a name only: they cannot configure
+models, URLs, executables, working directories, mappings, or permissions.
+Capabilities describe configured permissions and limits, not a health probe or
+guarantee that a model will invoke its tools. Model availability, authentication,
+mount failure, and inference errors still appear through the usual error path.
+Discovery exposes the intentional namespace aliases but no credentials or
+private endpoint/CLI configuration. Web tools and streaming remain future work.
+
 ## Writable guest workspace (Codex and Qwen)
 
 Both backends can inspect, create, and edit files in **one explicitly configured
@@ -75,8 +130,8 @@ srv -n tcp!10.0.2.2!5643 nueve-setup /n/nueve-setup
 rc /n/nueve-setup/export-workspace.rc /usr/glenda/nueve 10.0.2.2!5644 &
 ```
 
-Check `mountpoint .runtime/guest` on Debian. Then start either backend, or both
-on separate ports, in additional terminals:
+Check `mountpoint .runtime/guest` on Debian. Use the combined server above, or
+start either backend individually in additional terminals:
 
 ```sh
 python3 -m agentfs --backend codex --port 5641 \
@@ -97,6 +152,9 @@ Writable Codex additionally requires Debian's `bubblewrap` package (`bwrap`
 with `--bind-fd` support) and permitted unprivileged user/mount namespaces.
 Nueve passes a pinned directory descriptor into a private mount namespace;
 both cwd and absolute accesses to the host alias stay on that verified mount.
+The wrapper supplies a private `/dev`/devpts so native Codex tools can allocate
+pseudoterminals inside the user namespace; workspace write permissions stay
+unchanged.
 Missing/unsupported bubblewrap or denied namespace setup fails the request;
 there is no pathname-only fallback. Read-only Codex and Qwen do not need bwrap.
 
@@ -109,8 +167,9 @@ its invocation before releasing capacity. An operation already in flight can
 finish on the original guest filesystem, but cannot fall through to the covered
 Debian directory. Completed changes are not rolled back.
 
-Launch the native client inside rio using the corresponding fixed address.
-Use `/quit` before switching servers:
+For individual servers, launch the native client inside rio using the
+corresponding address; use `/quit` before switching servers. The combined server
+above instead supports `/backend NAME` within the same client:
 
 ```rc
 rc /n/nueve-setup/chat.rc tcp!10.0.2.2!5641
@@ -242,8 +301,8 @@ working directory/configuration. Codex may inspect accessible host files and
 requires network access/authentication for inference; its own caches/auth state
 are separate from model command write permissions. Writable mode requires the
 explicit guest workspace configuration above. There is no sandbox-bypass option,
-and native web search stays disabled. Per-conversation backend choice, web tools,
-and streaming remain outside this implementation.
+and native web search stays disabled. Web tools and streaming remain outside
+this implementation.
 
 Mount and run the same native client using the instructions below; the guest
 needs no Codex binary, credentials, Python, or protocol changes. After changing
@@ -270,7 +329,8 @@ rc /n/agent/chat.rc
 `/tmp/agent9.<pid>` directory, compiles with 6c/6l or 8c/8l, and starts the client
 in this window. It removes its temporary `/srv` entry after mounting. Type a
 question at `you>`. `/reset` clears the model's history; `/quit` closes the
-conversation. Each line is one question. Filesystem clients can submit multiline
+conversation. `/backends` and `/backend [NAME]` discover and select registered
+backends as described above. Each line is one question. Filesystem clients can submit multiline
 questions directly. Build directories are intentionally retained for inspection.
 
 After restarting Debian's service, exit the old client and run a fresh `srv`
@@ -282,6 +342,7 @@ memory and are lost on service restart.
 
 ```text
 /clone                  read allocated conversation ID; allocate once per open
+/backends               read-only registered names, one per line
 /client.c               fixed native client installation asset, read-only
 /chat.rc                fixed launcher installation asset, read-only
 /<id>/request           staged UTF-8 prompt, read/write
@@ -289,6 +350,8 @@ memory and are lost on service restart.
 /<id>/response          read-only answer; read blocks until completion
 /<id>/status            read-only: <sequence> idle|running|done|error
 /<id>/error             read-only diagnostic text
+/<id>/backend           read selected name; write one registered name to select
+/<id>/capabilities      read-only JSON for the selected backend
 ```
 
 Example in rc, without the interactive client:
@@ -301,6 +364,24 @@ cat /n/agent/$id/response
 cat /n/agent/$id/status
 echo close > /n/agent/$id/ctl
 ```
+
+Selection and discovery are additive to protocol version 1. For example:
+
+```rc
+cat /n/agent/backends
+id=`{cat /n/agent/clone}
+cat /n/agent/$id/backend /n/agent/$id/capabilities
+echo ollama > /n/agent/$id/backend
+```
+
+Write the entire backend name in one write at offset zero (up to 64 bytes,
+including optional surrounding whitespace; registered names are at most 32
+ASCII characters). Opening `backend` with truncation never clears its selection.
+Capabilities include the backend kind, model identifier when configured,
+guest/host mapping, writable guest scope, operations, permissions, backend
+limits, protocol limits, and cancellation semantics. `backend` and `capabilities`
+capture a snapshot on first read per open, making fragmented reads consistent;
+reopen after switching to see updated metadata. Discovery itself runs no model.
 
 Open `request` with truncation for each new question. Writes must use contiguous
 offsets; up to 16 KiB, including newlines, is accepted. Close the writer before
@@ -332,7 +413,8 @@ client's 150-second exchange limit.
 This initial filesystem has no authentication or encryption and is scoped to
 local trusted use. Keep the default loopback binding. It exports agent files,
 not a shell endpoint or arbitrary host/guest files. The optional Codex backend
-may use its read-only local tools on Debian as described above.
+uses read-only local tools by default, or the explicitly configured guest
+workspace in writable mode as described above.
 
 ## Verification
 
@@ -347,6 +429,9 @@ timeouts, and connection errors. Codex tests use temporary fake executables and
 need no installed CLI, credentials, network inference, or payment. They cover
 arguments/context, final-only output, error/status over 9P, cancellation capacity,
 output limits, and termination/reaping of children and detached grandchildren.
+Registry tests cover defaults, discovery, isolated histories, switching guards,
+reset-and-switch, metadata snapshots, host-only configuration, and global
+capacity retained across both backends after cancellation or deadlines.
 Bridge tests use a strict local 9P peer to enforce the 16-element walk limit,
 including deep file operations, scoped roots, partial walks, and fid cleanup.
 Mounted integration tests additionally require `python3-fuse`, `fusermount3`,

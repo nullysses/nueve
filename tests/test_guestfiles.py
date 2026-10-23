@@ -137,6 +137,10 @@ class GuestFileTests(unittest.TestCase):
         files = GuestFiles(str(fake.workdir), "/usr/glenda/nueve")
         self.addCleanup(files.close)
         executable = fake.script('''
+            import pty
+            master, slave = pty.openpty()
+            os.close(master)
+            os.close(slave)
             prompt = sys.stdin.read()
             assert "/usr/glenda/nueve" in prompt and os.getcwd() in prompt
             assert sys.argv[sys.argv.index("--sandbox") + 1] == "workspace-write"

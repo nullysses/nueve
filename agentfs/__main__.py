@@ -26,6 +26,12 @@ async def main():
     p.add_argument("--port", type=int, default=5640)
     p.add_argument("--backend", choices=("ollama", "echo", "codex"), default=os.getenv("AGENT9_BACKEND", "ollama"))
     p.add_argument("--model", default=os.getenv("AGENT9_MODEL"))
+    p.add_argument("--enable-backend", choices=("ollama", "echo", "codex"), action="append", default=[],
+                   help="register an additional selectable backend; repeat as needed")
+    p.add_argument("--ollama-model", default=os.getenv("AGENT9_OLLAMA_MODEL"),
+                   help="Ollama model (otherwise discover installed Qwen)")
+    p.add_argument("--codex-model", default=os.getenv("AGENT9_CODEX_MODEL"),
+                   help="Codex model (otherwise CLI default)")
     p.add_argument("--ollama-url", default=os.getenv("AGENT9_OLLAMA_URL", "http://127.0.0.1:11434"))
     p.add_argument("--timeout", type=float, default=120)
     p.add_argument("--guest-root", default=os.getenv("AGENT9_GUEST_ROOT"),
@@ -46,26 +52,32 @@ async def main():
             files.verify_mount()
         except (OSError, ValueError, GuestMountError) as exc:
             p.error(str(exc))
-    if args.backend == "codex":
-        try:
-            backend = Codex(args.codex_workdir or (files.root if files else None),
-                            args.codex_cli, args.model, args.timeout, files=files)
-        except (ValueError, OSError) as exc:
-            p.error(str(exc))
-        model = args.model or "CLI default"
-    elif args.backend == "echo":
-        backend, model = Echo(), args.model or "echo"
-    else:
-        model = args.model or discover_model()
-        backend = Ollama(model, args.ollama_url, args.timeout, files=files)
-    server = await serve(Agent(backend, args.timeout), args.host, args.port)
-    logging.warning("agent9 listening on %s:%s backend=%s model=%s", args.host, args.port, args.backend, model)
-    async with server:
-        try:
+    try:
+        backends = {}
+        for name in dict.fromkeys([args.backend, *args.enable_backend]):
+            # Legacy --model belongs only to the default backend. Never pass
+            # an Ollama identifier to Codex simply because both are registered.
+            model = args.model if name == args.backend else None
+            if name == "codex":
+                backends[name] = Codex(args.codex_workdir or (files.root if files else None),
+                                       args.codex_cli, args.codex_model or model,
+                                       args.timeout, files=files)
+            elif name == "echo":
+                backends[name] = Echo()
+            else:
+                backends[name] = Ollama(args.ollama_model or model or discover_model(),
+                                        args.ollama_url, args.timeout, files=files)
+        agent = Agent(timeout=args.timeout, backends=backends, default_backend=args.backend)
+        server = await serve(agent, args.host, args.port)
+        logging.warning("agent9 listening on %s:%s default=%s backends=%s",
+                        args.host, args.port, args.backend, ",".join(backends))
+        async with server:
             await server.serve_forever()
-        finally:
-            if files:
-                files.close()
+    except (ValueError, OSError) as exc:
+        p.error(str(exc))
+    finally:
+        if files:
+            files.close()
 
 
 if __name__ == "__main__":

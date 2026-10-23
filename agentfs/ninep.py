@@ -1,5 +1,6 @@
 """Bounded 9P2000 transport for the synthetic agent namespace (stdlib only)."""
 import asyncio
+import json
 import logging
 import struct
 from dataclasses import dataclass
@@ -7,7 +8,7 @@ from pathlib import Path
 
 MSIZE = 65536
 DMDIR = 0x80000000
-FILES = ("request", "response", "status", "error", "ctl")
+FILES = ("request", "response", "status", "error", "ctl", "backend", "capabilities")
 ASSETS = {"client.c": Path(__file__).parent.parent / "guest/client.c",
           "chat.rc": Path(__file__).parent.parent / "guest/chat.rc",
           "export-workspace.rc": Path(__file__).parent.parent / "guest/export-workspace.rc"}
@@ -59,7 +60,7 @@ class Connection:
 
     def children(self, path):
         if not path:
-            return ["clone", *ASSETS, *map(str, self.agent.sessions)]
+            return ["clone", "backends", *ASSETS, *map(str, self.agent.sessions)]
         if len(path) == 1 and path[0].isdigit():
             self.agent.get(path[0])
             return list(FILES)
@@ -75,6 +76,8 @@ class Connection:
             number = 1
         elif path[0] in ASSETS:
             number = 2 + list(ASSETS).index(path[0])
+        elif path == ("backends",):
+            number = 5
         else:
             number = 16 + int(path[0]) * 8
             if len(path) == 2:
@@ -83,7 +86,7 @@ class Connection:
 
     def stat(self, path):
         directory = self.isdir(path)
-        mode = DMDIR | 0o500 if directory else (0o600 if path[-1] in ("request", "ctl") else 0o400)
+        mode = DMDIR | 0o500 if directory else (0o600 if path[-1] in ("request", "ctl", "backend") else 0o400)
         body = pack("HI", 0, 0) + self.qid(path)
         body += pack("IIIQ", mode, 0, 0, 0)
         body += string(path[-1] if path else "/") + string("agent") * 3
@@ -217,7 +220,7 @@ class Connection:
             if (fid.mode is not None or mode & ~0x13 or mode & 3 == 3
                     or (mode & 16 and mode & 3 == 0)):
                 raise ValueError("invalid open mode")
-            writable = len(fid.path) == 2 and fid.path[-1] in ("request", "ctl")
+            writable = len(fid.path) == 2 and fid.path[-1] in ("request", "ctl", "backend")
             if (mode & 3 != 0 or mode & 16) and not writable:
                 raise ValueError("permission denied")
             if fid.path == ("clone",):
@@ -269,6 +272,8 @@ class Connection:
                     data = fid.snapshot
                 elif fid.path == ("clone",):
                     data = fid.snapshot
+                elif fid.path == ("backends",):
+                    data = ("\n".join(sorted(self.agent.registry.backends)) + "\n").encode()
                 else:
                     s = self.agent.get(fid.path[0])
                     name = fid.path[-1]
@@ -282,6 +287,11 @@ class Connection:
                         data = f"{s.sequence} {s.state}\n".encode()
                     elif name == "error":
                         data = (s.error + "\n").encode()
+                    elif name in ("backend", "capabilities"):
+                        if fid.snapshot is None:
+                            fid.snapshot = ((s.backend + "\n").encode() if name == "backend" else
+                                            (json.dumps(self.agent.capabilities(s), indent=2) + "\n").encode())
+                        data = fid.snapshot
                     else:
                         data = b"submit\ncancel\nreset\nclose\n"
                 data = data[offset:offset+count]
@@ -296,6 +306,11 @@ class Connection:
             s = self.agent.get(fid.path[0])
             if fid.path[-1] == "request":
                 self.agent.stage(s, offset, data)
+            elif fid.path[-1] == "backend":
+                if offset != 0 or not 1 <= len(data) <= 64:
+                    raise ValueError("backend name must be one write at offset zero (1–64 bytes)")
+                self.agent.select_backend(s, data.decode("utf-8").strip())
+                fid.snapshot = None
             elif fid.path[-1] == "ctl":
                 command = data.decode().strip()
                 if offset != 0:
@@ -305,11 +320,7 @@ class Connection:
                 elif command == "cancel":
                     self.agent.cancel(s)
                 elif command == "reset":
-                    if s.state == "running" or s.writer is not None:
-                        raise ValueError("request busy")
-                    s.history.clear()
-                    s.request.clear()
-                    s.state, s.response, s.error = "idle", b"", ""
+                    self.agent.reset(s)
                 elif command == "close":
                     self.agent.close(s)
                 else:

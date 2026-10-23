@@ -85,7 +85,9 @@ def main():
             # is detached/replaced before this process starts. Both cwd and
             # absolute accesses use that mount inside this private namespace.
             # Codex's inner workspace-write sandbox still sets tool permissions.
-            argv = [bwrap, "--unshare-user", "--bind", "/", "/",
+            # devpts must belong to this user namespace. Host devpts cannot
+            # allocate PTYs here; Codex's native command tool uses them.
+            argv = [bwrap, "--unshare-user", "--bind", "/", "/", "--dev", "/dev",
                     "--bind-fd", fd, root, "--chdir", root,
                     "--die-with-parent", "--", *argv]
         # Inherit the adapter's pipes unchanged. No shell, buffering, or output

@@ -27,6 +27,8 @@ for the prototype and installation/testing; the new agent never reads rio text.
   completion/error state, cancellation, history; no 9P wire operations.
 * `agentfs/backends.py`: configurable backend contract, local Ollama HTTP adapter,
   deterministic echo adapter for independent tests.
+* `agentfs/registry.py`: bounded host-configured backend names and curated public
+  capabilities. Guest input resolves names only, never constructs adapters.
 * `agentfs/codex.py`: optional host-side `Backend.chat(messages)` adapter using
   bounded, one-shot `codex exec`, a configured cwd, explicit sandbox, and final
   stdout text. Read-only by default; workspace-write on the explicit guest mount.
@@ -42,12 +44,12 @@ for the prototype and installation/testing; the new agent never reads rio text.
 
 No HTTP client, Python runtime, or model is installed in the guest. Model output
 is displayed as text and is never interpreted as a command. The filesystem
-exports only agent files and two fixed installation assets, never a host path or
+exports only agent files and three fixed installation assets, never a host path or
 shell endpoint. Loopback binding is intentional: this initial unauthenticated
 service is for this local QEMU guest, not a multi-user or public network service.
 
-Codex selection is server-wide and does not alter any filesystem files or
-operations. Nueve's history is supplied once as JSON context to each fresh CLI
+Backend configuration is server-wide; each conversation selects a registered
+backend, defaulting to the host's `--backend`. Nueve's history is supplied once as JSON context to each fresh CLI
 run; `--ephemeral` prevents a second persistent Codex session history. Model
 commands use an explicit sandbox. Without guest file access it is read-only.
 With `--guest-root` and `--guest-path`, cwd is the configured mounted subtree and
@@ -80,6 +82,8 @@ loss/replacement latches an error until the backend is restarted. Qwen opens
 children relative to the pinned descriptor, never reopening its root by name
 for traversal. Writable Codex's supervisor uses bubblewrap's `--bind-fd` to bind
 that descriptor over the configured alias inside a private mount namespace.
+Its private `/dev` includes devpts owned by that user namespace, allowing Codex's
+native command tool to allocate pseudoterminals without using host devpts.
 This closes the race between checking the mount and using cwd/absolute paths;
 namespace setup must succeed before the CLI runs. The adapter monitors the host
 mapping and terminates/reaps the job on loss. Already-started operations can
@@ -104,3 +108,30 @@ fixed installation asset (`export-workspace.rc`) and an optional server-address
 argument to the guest launcher. Cancelling a turn still abandons its result;
 completed file operations are durable and future operations may finish before
 the backend deadline. No rollback or multi-client transaction is promised.
+
+## Backend selection and capability discovery
+
+`--enable-backend` adds adapters alongside the existing default. Backend-specific
+model settings keep Ollama and Codex identifiers independent; legacy `--model`
+applies to the default only. Both adapters share the same verified GuestFiles
+object and explicit mapping. Echo has no guest tools. No adapter settings can be
+changed through the served filesystem, and credentials are never serialized.
+
+`/backends` lists registered names. `/<id>/backend` reads/selects the conversation
+backend; `/<id>/capabilities` returns its curated JSON description, including
+model (null when unknown), aliases, writable scope, operations, permissions, and
+limits. Metadata is snapshotted per open on first read. Existing qid assignments
+and request/response behavior remain intact; the new files use unused qid slots.
+The native client implements `/backends`, `/backend`, and `/backend NAME` through
+these files, displaying selection at startup and after switching.
+
+Selection is a synchronous event-loop state transition: validate the registered
+name and reject active inference/cleanup, an open request writer, staged bytes,
+or retained history before mutation. Reset clears conversation data and keeps
+the backend. Every submit captures that adapter and that conversation's history.
+Each session tracks all unfinished jobs, including abandoned jobs after cancel
+or timeout; a switch waits for their cleanup. The single Agent.jobs pool still
+reserves capacity synchronously across every registered backend. Reset, close,
+selection, and new conversations cannot release or bypass those reservations.
+Cancellation and deadlines retain their previous meaning. Capabilities describe
+configuration; they neither invoke models nor certify backend/mount health.

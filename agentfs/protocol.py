@@ -3,6 +3,8 @@ import asyncio
 import time
 from dataclasses import dataclass, field
 
+from .registry import BackendRegistry
+
 MAX_REQUEST = 16384
 MAX_RESPONSE = 262144
 
@@ -10,6 +12,7 @@ MAX_RESPONSE = 262144
 @dataclass
 class Session:
     id: int
+    backend: str = "default"
     request: bytearray = field(default_factory=bytearray)
     response: bytes = b""
     error: str = ""
@@ -20,15 +23,57 @@ class Session:
     task: object = None
     touched: float = field(default_factory=time.monotonic)
     writer: object = None
+    jobs: set = field(default_factory=set)
 
 
 class Agent:
-    def __init__(self, backend, timeout=120, max_sessions=64, max_jobs=2, ttl=1800):
-        self.backend, self.timeout = backend, timeout
+    def __init__(self, backend=None, timeout=120, max_sessions=64, max_jobs=2, ttl=1800,
+                 backends=None, default_backend=None):
+        if backends is None:
+            if backend is None:
+                raise ValueError("a backend is required")
+            default_backend = default_backend or getattr(backend, "backend_name", "default")
+            backends = {default_backend: backend}
+        self.registry = BackendRegistry(backends, default_backend or next(iter(backends), None))
+        self.timeout = timeout
         self.max_sessions, self.max_jobs, self.ttl = max_sessions, max_jobs, ttl
         self.sessions = {}
         self.next_id = 1
         self.jobs = set()
+
+    @property
+    def backend(self):
+        """Compatibility with existing host code configuring a single backend."""
+        return self.registry.get(self.registry.default)
+
+    @backend.setter
+    def backend(self, backend):
+        self.registry.backends[self.registry.default] = backend
+
+    def select_backend(self, s, name):
+        self.registry.get(name)  # validate everything before mutating any state
+        if s.state == "running" or any(not job.done() for job in s.jobs):
+            raise ValueError("backend busy: wait for inference and cleanup before switching")
+        if s.writer is not None:
+            raise ValueError("close the open request writer before switching backend")
+        if s.history or s.request:
+            raise ValueError("reset the conversation before switching backend")
+        s.backend = name
+
+    def capabilities(self, s):
+        result = self.registry.describe(s.backend)
+        result["protocol"] = {"request_bytes": MAX_REQUEST, "response_bytes": MAX_RESPONSE,
+                              "history_pairs": 10, "timeout_seconds": self.timeout,
+                              "global_jobs": self.max_jobs, "conversations": self.max_sessions}
+        result["cancellation"] = "abandons result; capacity reserved until worker and cleanup finish"
+        return result
+
+    def reset(self, s):
+        if s.state == "running" or s.writer is not None:
+            raise ValueError("request busy")
+        s.history.clear()
+        s.request.clear()
+        s.state, s.response, s.error = "idle", b"", ""
 
     def allocate(self):
         now = time.monotonic()
@@ -37,7 +82,7 @@ class Agent:
                 self.close(s)
         if len(self.sessions) >= self.max_sessions:
             raise ValueError("conversation limit reached; close an unused conversation")
-        s = Session(self.next_id)
+        s = Session(self.next_id, backend=self.registry.default)
         self.next_id += 1
         self.sessions[s.id] = s
         return s
@@ -77,9 +122,12 @@ class Agent:
         s.completion = asyncio.get_running_loop().create_future()
         messages = s.history + [{"role": "user", "content": prompt}]
         # Reserve capacity synchronously, before another submit can race us.
-        job = asyncio.create_task(asyncio.to_thread(self.backend.chat, messages))
+        backend = self.registry.get(s.backend)
+        job = asyncio.create_task(asyncio.to_thread(backend.chat, messages))
         self.jobs.add(job)
+        s.jobs.add(job)
         job.add_done_callback(self.jobs.discard)
+        job.add_done_callback(s.jobs.discard)
         job.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
         s.task = asyncio.create_task(self._complete(s, job, messages, s.sequence))
 

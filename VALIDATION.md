@@ -154,3 +154,76 @@ fixes. Writable Codex now needs bwrap with `--bind-fd` and permitted unprivilege
 namespaces. Stop backend services before normal unmount to release pinned root
 descriptors. Already-started operations may complete on the original mount;
 changes remain nontransactional and are not rolled back.
+
+## Milestone 2 — per-conversation selection and capabilities
+
+Automated: `python3 -m unittest discover -s tests -v` — **45 tests pass, no
+skips** on Debian. `git diff --check` passes. The nine new tests use fake
+inference and real 9P sockets, covering default selection, discovery, separate
+conversation histories, successful/reset-and-switch transitions, unknown names,
+staged/open-writer/running/cleanup rejection without mutation, metadata read
+snapshots, backend-specific startup models, curated credential-free capabilities,
+and global capacity across both backends after cancellation and deadlines. All
+mount detach/replacement, 32-component bridge walk, bounded subprocess output,
+timeout, and detached-descendant cleanup regressions remain passing.
+
+Live validation **did use real model inference**, independently of those tests:
+
+* Rediscovered Ollama model `qwen3:4b-instruct-2507-q4_K_M` using `ollama list`.
+  Codex CLI 0.163.0 reported authenticated through ChatGPT. Its model identifier
+  was not explicitly configured; capabilities accurately report `model: null`
+  with `model_source: CLI default (not discovered)`.
+* Started one server on `127.0.0.1:5645`, default `codex`, with additional
+  `ollama` and `echo` registrations, shared host mount
+  `/home/ulises/projects/9agent/.runtime/guest` and guest subtree
+  `/usr/glenda/nueve`. Existing servers and the workspace bridge were left
+  running. The bridge's previously running process was not reloaded; current
+  chunked-walk code was exercised by the automated isolated mounts above.
+* Ran `rc /n/nueve-setup/chat.rc tcp!10.0.2.2!5645` inside the `agent9` rio
+  window. 9front successfully compiled the updated C client. Conversation 1
+  displayed `backend: codex`; `/backends` listed `codex`, `echo`, `ollama`.
+  `/backend` displayed Codex's configured writable mapping, sandbox and limits.
+* Codex independently created `m2-codex.txt` containing `M2_CODEX_BEFORE`, changed
+  `BEFORE` to `VERIFIED`, read it back, and returned `M2_CODEX_VERIFIED` and the
+  guest path. An attempted `/backend ollama` before reset was rejected with
+  `reset the conversation before switching backend`.
+* In that same conversation and client, `/reset` followed by `/backend ollama`
+  printed `backend: ollama`. `/backend` showed the installed Qwen identifier,
+  the same mapping, five guest tools, and limits. Qwen called `guest_write`,
+  `guest_edit`, and `guest_read` successfully (confirmed by host tool logs),
+  changing `m2-qwen.txt` from `M2_QWEN_BEFORE` to `M2_QWEN_VERIFIED` and returning
+  its guest path. No reconnection or port change occurred between models.
+
+After `/quit`, a separate guest-side command confirmed both results:
+
+```text
+term% echo M2_CODEX_GUEST_READBACK; cat /usr/glenda/nueve/m2-codex.txt; echo; echo M2_QWEN_GUEST_READBACK; cat /usr/glenda/nueve/m2-qwen.txt; echo
+M2_CODEX_GUEST_READBACK
+M2_CODEX_VERIFIED
+M2_QWEN_GUEST_READBACK
+M2_QWEN_VERIFIED
+term%
+```
+
+The files remain for inspection. The combined server remains running on 5645;
+rio is at the shell after the independent readback. Existing servers on
+5640–5643 and the mounted workspace remain untouched.
+
+The first live Codex file attempt exposed a wrapper compatibility issue:
+native tool execution returned `Permission denied`, so that attempt did not
+verify a write. A credential-free `pty.openpty()` probe reproduced failure when
+the outer user namespace inherited host devpts, and success with a private
+`--dev /dev`. The supervisor now supplies private devpts without changing the
+workspace-write policy or pinned mount binding. The fake writable-Codex test
+now allocates a PTY, and the successful live Codex test above ran after this
+fix. The final full suite includes that regression. The old rio input cursor
+also initially pointed into prior transcript text; moving it to the end allowed
+normal native-client input. Transcript observation and keyboard injection were
+installation/validation helpers only; every model request used request/ctl and
+response over the mounted 9P service.
+
+Remaining limits: registry/model/mapping configuration requires server restart;
+selection waits for abandoned workers and cleanup; reset does not undo guest
+file changes. Capabilities describe configuration rather than runtime health.
+No new web tools, documentation retrieval, streaming, write permissions, or
+packaging were added.

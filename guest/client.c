@@ -30,6 +30,54 @@ control(char *command)
 	return saved == n ? 0 : -1;
 }
 
+int
+showfile(char *name, int global)
+{
+	char buf[4096];
+	int fd, n;
+
+	if(global){
+		snprint(path, sizeof path, "%s/%s", root, name);
+		fd = open(path, OREAD);
+	}else
+		fd = agentopen(name, OREAD);
+	if(fd < 0)
+		return -1;
+	while((n = read(fd, buf, sizeof buf)) > 0)
+		write(1, buf, n);
+	close(fd);
+	return n < 0 ? -1 : 0;
+}
+
+void
+showbackend(void)
+{
+	print("backend: ");
+	if(showfile("backend", 0) < 0)
+		fprint(2, "agent9 backend: %r\n");
+}
+
+int
+selectbackend(char *name)
+{
+	char err[ERRMAX];
+	int fd, n, wrote;
+
+	n = strlen(name);
+	if(n < 1 || n > 32){
+		werrstr("use /backend NAME from /backends (at most 32 characters)");
+		return -1;
+	}
+	fd = agentopen("backend", OWRITE);
+	if(fd < 0)
+		return -1;
+	wrote = write(fd, name, n);
+	rerrstr(err, sizeof err);
+	close(fd);
+	werrstr("%s", err);
+	return wrote == n ? 0 : -1;
+}
+
 void
 interrupted(void*, char *message)
 {
@@ -63,8 +111,10 @@ main(int argc, char **argv)
 	id[n] = 0;
 	if(id[n-1] == '\n')
 		id[n-1] = 0;
-	alarm(0);
 	print("agent9 conversation %s; /reset clears history, /quit exits\n", id);
+	print("/backends lists names; /backend shows capabilities; /backend NAME selects\n");
+	showbackend();
+	alarm(0);
 	Binit(&input, 0, OREAD);
 	for(;;){
 		print("you> ");
@@ -80,6 +130,26 @@ main(int argc, char **argv)
 			continue;
 		}
 		alarm(150000);
+		if(strcmp(line, "/backends") == 0){
+			if(showfile("backends", 1) < 0)
+				fprint(2, "agent9 backends: %r\n");
+			alarm(0);
+			free(line);
+			continue;
+		}
+		if(strcmp(line, "/backend") == 0 || strncmp(line, "/backend ", 9) == 0){
+			if(line[8] == 0){
+				showbackend();
+				if(showfile("capabilities", 0) < 0)
+					fprint(2, "agent9 capabilities: %r\n");
+			}else if(selectbackend(line+9) < 0)
+				fprint(2, "agent9 backend switch rejected: %r\n");
+			else
+				showbackend();
+			alarm(0);
+			free(line);
+			continue;
+		}
 		if(strcmp(line, "/reset") == 0){
 			if(control("reset") < 0)
 				fprint(2, "agent9: %r\n");

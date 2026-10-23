@@ -7,6 +7,7 @@ import urllib.request
 from typing import Protocol
 
 from .codex import Codex
+from .registry import guest_capabilities
 
 
 class Backend(Protocol):
@@ -14,15 +15,32 @@ class Backend(Protocol):
 
 
 class Echo:
+    backend_name = "echo"
+
+    def capabilities(self):
+        return {"kind": "echo", "model": None, **guest_capabilities(None), "limits": {}}
+
     def chat(self, messages):
         return "pong" if messages[-1]["content"].strip() == "ping" else messages[-1]["content"]
 
 
 class Ollama:
+    backend_name = "ollama"
+
     def __init__(self, model, url="http://127.0.0.1:11434", timeout=120, files=None):
         self.model, self.url, self.timeout = model, url.rstrip("/"), timeout
         self.files = files
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def capabilities(self):
+        limits = {"context_bytes": 4 * 1024 * 1024, "http_response_bytes": 1024 * 1024,
+                  "generated_tokens": 1024, "timeout_seconds": self.timeout}
+        if self.files:
+            limits.update(file_bytes=65536, directory_entries=128, path_components=32,
+                          tool_calls=16, model_replies=9)
+        return {"kind": "ollama", "model": self.model, **guest_capabilities(self.files),
+                "permissions": {"file_tools": bool(self.files), "shell": False, "web": False},
+                "limits": limits}
 
     def chat(self, messages):
         history = list(messages)
