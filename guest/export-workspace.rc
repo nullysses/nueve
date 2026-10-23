@@ -1,0 +1,24 @@
+#!/bin/rc
+# Run in 9front. Export only the explicit workspace to a waiting Debian bridge.
+if(! ~ $#* 2){
+	echo 'usage: rc export-workspace.rc /absolute/guest/workspace host!port'
+	exit usage
+}
+workspace=$1
+address=$2
+if(! ~ $workspace /* || ~ $workspace /){
+	echo 'workspace must be an absolute subtree, not /'
+	exit path
+}
+if(! test -d $workspace){
+	mkdir -p $workspace
+	if(! ~ $status '')
+		exit $status
+}
+<>[3]/net/tcp/clone {
+	netdir=/net/tcp/^`{cat /fd/3}
+	echo connect $address >[1=3]
+	if(! ~ $status '')
+		exit $status
+	exportfs -r $workspace <$netdir/data >$netdir/data
+}

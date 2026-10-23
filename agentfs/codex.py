@@ -19,7 +19,7 @@ MAX_CONTEXT = 4 * 1024 * 1024
 
 class Codex:
     def __init__(self, workdir, executable="codex", model=None, timeout=120,
-                 max_stdout=MAX_STDOUT, max_stderr=MAX_STDERR):
+                 max_stdout=MAX_STDOUT, max_stderr=MAX_STDERR, files=None):
         if not workdir or not Path(workdir).is_absolute() or not Path(workdir).is_dir():
             raise ValueError("Codex workdir must be an explicit existing absolute directory")
         if not math.isfinite(timeout) or timeout <= 0:
@@ -29,13 +29,20 @@ class Codex:
         if sys.platform != "linux":
             raise ValueError("Codex backend requires the Linux host")
         self.workdir = str(Path(workdir).resolve())
+        if files and self.workdir != files.root:
+            raise ValueError("Codex workdir must equal the configured guest root in writable mode")
+        self.files = files
         self.executable, self.model, self.timeout = executable, model, timeout
         self.max_stdout, self.max_stderr = max_stdout, max_stderr
 
     def chat(self, messages):
         # JSON preserves roles, order, Unicode, and multiline content without
         # letting prompt text become argv or shell syntax. No resume/session ID.
-        prompt = ("Answer the latest user message in the following Nueve conversation. "
+        environment = (self.files.instructions(codex=True) if self.files else
+                       f"You run on Debian in {self.workdir}, answering a 9front rio user through 9P. "
+                       "Your native file tools are read-only. No guest subtree is configured; "
+                       "do not claim you can inspect or edit the guest filesystem.")
+        prompt = (environment + "\nAnswer the latest user message in the following Nueve conversation. "
                   "Use earlier messages as conversation context. Return only your final "
                   "answer to the user.\nConversation (JSON):\n"
                   + json.dumps(messages, ensure_ascii=False)).encode("utf-8")
@@ -46,9 +53,14 @@ class Codex:
             raise RuntimeError(f"Codex CLI not found or not executable: {self.executable}")
         executable = os.path.abspath(executable)
         argv = [executable, "exec", "--ignore-user-config", "--ephemeral",
-                "--sandbox", "read-only", "--cd", self.workdir,
+                "--sandbox", "workspace-write" if self.files else "read-only", "--cd", self.workdir,
                 "--skip-git-repo-check", "--color", "never",
                 "-c", 'approval_policy="never"', "-c", 'web_search="disabled"']
+        if self.files:
+            argv += ["-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+                     "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
+                     "-c", "sandbox_workspace_write.writable_roots=[]",
+                     "-c", "sandbox_workspace_write.network_access=false"]
         if self.model:
             argv += ["--model", self.model]
         argv.append("-")

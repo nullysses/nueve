@@ -59,3 +59,63 @@ No live Codex model request or new live 9front/rio validation was performed for
 this milestone. The Qwen/rio interaction above belongs to the earlier Ollama
 implementation and is not evidence of a live Codex round trip. The native guest
 client and filesystem protocol did not change.
+
+## Writable guest workspace — independent live Codex and Qwen verification
+
+Host: Debian `itztli`; guest: the same running 9front VM and `agent9` rio window.
+The installed model was rediscovered with `ollama list` as
+`qwen3:4b-instruct-2507-q4_K_M`. Codex CLI 0.163.0 was authenticated through
+ChatGPT. These tests **did use live model inference**, unlike the earlier Codex
+milestone's fake-executable checks.
+
+Configured mapping:
+
+* Guest: `/usr/glenda/nueve`
+* Host: `/home/ulises/projects/9agent/.runtime/guest`
+* Guest-initiated `exportfs -r` connection to Debian loopback:5644, mapped by
+  `tools.guest_mount` through FUSE (`SOURCE=nueve9p`, writable, uncached metadata).
+* Codex agent server: port 5641, explicit workspace-write on that guest mount.
+* Ollama/Qwen agent server: port 5642, host-executed tools on the same mount.
+
+Both tests were submitted **inside the native rio client** over the existing 9P
+request/response filesystem. For Qwen, Debian logged successful `guest_write`,
+`guest_edit`, and `guest_read` calls. It created `qwen-rio.txt` with
+`QWEN_INITIAL`, edited `INITIAL` to `VERIFIED`, read it back, and returned the
+final content and guest path. Codex independently created `codex-rio.txt` with
+`CODEX_INITIAL`, edited it, and read the result using native file operations.
+Its final response reported `CODEX_VERIFIED` and the full guest path.
+
+After exiting each client, the guest's own `cat` confirmed the files:
+
+```text
+term% echo CODEX_GUEST_READBACK; cat /usr/glenda/nueve/codex-rio.txt; echo; echo QWEN_GUEST_READBACK; cat /usr/glenda/nueve/qwen-rio.txt; echo
+CODEX_GUEST_READBACK
+CODEX_VERIFIED
+QWEN_GUEST_READBACK
+QWEN_VERIFIED
+```
+
+A separate read through the host 9P mount returned exactly `CODEX_VERIFIED` and
+`QWEN_VERIFIED` (both without trailing newline). The files remain in the guest
+for inspection; preliminary test files were removed.
+
+During setup, new connections to the old guest-forwarded export timed out. The
+final workspace connection is guest-initiated and independent of that forward.
+The original rio-only `/srv/agent9` export was restored after the experiment.
+An early live Codex test exposed missing directory removal for sandbox temporary
+placeholders; the bridge was fixed, restarted, and the successful rio test above
+ran afterward without that cleanup error.
+
+Automated regression checks: `python3 -m unittest discover -s tests -v` — 27
+tests pass. The added cases exercise path confinement, symlink/hard-link/device
+rejection, byte limits, overwrite/edit validation, structured Ollama tool results,
+tool loop bounds, native Codex workspace-write arguments/file operations, mount
+verification, and 9P stat parsing. These remain credential-free fake/local tests;
+the live model and guest readbacks above are separate evidence.
+
+The writable services were reloaded with the final capability instructions and
+Codex sandbox settings (no additional writable roots, `/tmp`/`TMPDIR` excluded,
+command network access disabled). The `agent9` rio client was left connected to
+Codex on port 5641 at `you>`; Qwen remains available on port 5642. The original
+read-only server on 5640 was left untouched. The 9P/FUSE bridge and setup asset
+service remain running for this session; setup/export commands are in README.

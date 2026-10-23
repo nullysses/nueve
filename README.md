@@ -2,7 +2,9 @@
 
 A native rio conversation with a Debian-hosted model backend, through a synthetic
 9P2000 filesystem. Python 3.10+ standard library on Debian; standard 9front tools
-and its C compiler in the guest. No Python packages, SSH, or web UI are required.
+and its C compiler in the guest. The core service uses the standard library;
+the optional guest mount bridge uses Debian's `python3-fuse`. No SSH or web UI
+is required.
 Ollama and echo run locally without paid inference; the optional Codex backend
 uses the Debian user's Codex account and its applicable usage/billing limits.
 
@@ -34,7 +36,115 @@ Configuration: `--backend`, `--model`, `--ollama-url`, `--timeout`, `--host`,
 without changing the filesystem or guest client. The Ollama adapter uses
 [POST /api/chat](https://docs.ollama.com/api/chat) with non-streamed responses.
 
-## Codex backend (first Nueve roadmap milestone)
+## Writable guest workspace (Codex and Qwen)
+
+Both backends can inspect, create, and edit files in **one explicitly configured
+guest subtree**. Codex uses its native tools with `workspace-write`; Qwen requests
+host-executed file operations through Ollama's
+[tool-calling protocol](https://docs.ollama.com/capabilities/tool-calling).
+An Ollama text reply alone does not perform filesystem operations.
+
+The host alias is a live 9P mount, not a copied/synchronized directory. For
+example, `/usr/glenda/nueve/demo.txt` inside 9front and
+`$PWD/.runtime/guest/demo.txt` on Debian name the same file.
+
+The provided unprivileged bridge requires Debian's `python3-fuse` (fuse-python,
+not the differently packaged fusepy API), libfuse, `fusermount`, and `/dev/fuse`.
+No root mount is needed. The guest uses only standard rc, networking files, and
+`exportfs`. The bridge accepts a scoped **guest-initiated** connection on host
+loopback: no extra QEMU forward is needed, and the rio export remains independent.
+
+Start a setup server on Debian if your existing server predates the new script:
+
+```sh
+python3 -m agentfs --backend echo --port 5643
+```
+
+In another Debian terminal, start the bridge and keep it running:
+
+```sh
+mkdir -p .runtime/guest
+python3 -m tools.guest_mount .runtime/guest --listen-port 5644
+```
+
+In rio, connect the dedicated workspace to the waiting bridge. The script
+creates the directory if needed and exports **only** that subtree:
+
+```rc
+srv -n tcp!10.0.2.2!5643 nueve-setup /n/nueve-setup
+rc /n/nueve-setup/export-workspace.rc /usr/glenda/nueve 10.0.2.2!5644 &
+```
+
+Check `mountpoint .runtime/guest` on Debian. Then start either backend, or both
+on separate ports, in additional terminals:
+
+```sh
+python3 -m agentfs --backend codex --port 5641 \
+  --guest-root "$PWD/.runtime/guest" --guest-path /usr/glenda/nueve
+python3 -m agentfs --backend ollama --port 5642 \
+  --guest-root "$PWD/.runtime/guest" --guest-path /usr/glenda/nueve
+```
+
+`--guest-root` is the absolute **host mount path**; `--guest-path` is its absolute
+**guest namespace path**. Both are required together. Environment equivalents:
+`AGENT9_GUEST_ROOT` and `AGENT9_GUEST_PATH`. Startup refuses an ordinary local
+directory or read-only mount, preventing writes to a local stand-in when the
+guest export is absent. Linux kernel 9P mounts and this `nueve9p` FUSE bridge are
+accepted. Codex defaults its cwd to the guest mount; an explicit
+`--codex-workdir` must equal it in writable mode, avoiding a second writable root.
+
+Launch the native client inside rio using the corresponding fixed address.
+Use `/quit` before switching servers:
+
+```rc
+rc /n/nueve-setup/chat.rc tcp!10.0.2.2!5641
+# or, for Qwen:
+rc /n/nueve-setup/chat.rc tcp!10.0.2.2!5642
+```
+
+Ask `Create demo.txt containing BEFORE, edit BEFORE to AFTER, and read it back.`
+After `/quit`, independently confirm inside 9front:
+
+```rc
+cat /usr/glenda/nueve/demo.txt
+```
+
+Qwen tools: `guest_list`, `guest_read`, `guest_write`, `guest_edit`, `guest_mkdir`.
+Paths are guest-relative or absolute below `--guest-path`; host absolute paths
+are refused. Writes create by default; replacement requires `overwrite=true`.
+Edits must match old text exactly once. Tools return structured results/errors
+to the model and verify writes by reading them back. Descriptor-relative access
+and `O_NOFOLLOW` reject traversal, symlinks, hard links, special files, and paths
+outside the root. Files are UTF-8, up to 64 KiB; listings allow 128 entries.
+There is no Qwen shell/deletion tool. Each turn permits 9 model replies / 16 tool
+calls with a shared deadline, bounded context/output, and operation/success logs.
+
+Codex receives the guest/host mapping and native `workspace-write` permissions.
+The adapter excludes `/tmp` and `$TMPDIR`, clears additional writable roots, and
+disables sandbox command network access. This is a
+write boundary, not a host read jail. Native web search remains disabled. The
+minimal bridge supports listing, read, create, write, truncate, mkdir, and remove
+(rmdir requires an empty directory), including Codex sandbox placeholder cleanup.
+It is not a full POSIX filesystem: rename, links, ownership changes, and devices
+are unsupported and return errors. File I/O is capped at 64 KiB; metadata is
+uncached and writes are acknowledged over 9P. Failed transport RPCs have a
+10-second socket timeout. The guest export must be writable by its serving user.
+
+Both backends are told they run on Debian, requests originate in rio, which guest
+subtree is writable, how paths map, and their tool limits. Changes are immediate:
+**error, timeout, and cancellation do not roll them back**. Cancellation abandons
+the answer but does not stop a running backend, which may finish more operations
+before its deadline; capacity remains reserved until work/cleanup ends. Avoid
+concurrent edits of the same file; file updates are not transactions.
+
+If the export disconnects, unmount with `fusermount -u "$PWD/.runtime/guest"`,
+restart the bridge and guest export, then restart/reconnect clients. Stop the
+setup server when no longer needed. An existing reachable guest export can also
+be mounted using `python3 -m tools.guest_mount .runtime/guest --port PORT
+--subtree SUBTREE` on one command line. Keep unauthenticated 9P listeners on
+loopback and export only the intended subtree.
+
+## Codex backend
 
 On Debian, install the official Codex CLI and authenticate **as the user running
 the server**, before starting Nueve. Check `codex --version`, `codex exec --help`,
@@ -59,7 +169,8 @@ not a command string or extra flags. `AGENT9_CODEX_WORKDIR` and
 `AGENT9_CODEX_CLI` provide the same settings, and `AGENT9_BACKEND=codex` selects
 the backend through the environment.
 
-The working directory must be an explicitly configured, existing absolute path.
+Without a guest workspace, the working directory must be an explicitly
+configured, existing absolute path and the backend remains read-only.
 Nueve uses it for both the subprocess cwd and Codex's `--cd` workspace root.
 The child invocation is equivalent to this command, with the complete prompt
 supplied on stdin (Nueve itself uses an argument list with **no shell**):
@@ -111,10 +222,10 @@ requests disabled. The workspace directory is a context root, **not a filesystem
 read jail**. Run under a Debian account with appropriate file access and a trusted
 working directory/configuration. Codex may inspect accessible host files and
 requires network access/authentication for inference; its own caches/auth state
-are separate from model command write permissions. There is no write-enabled
-mode or sandbox-bypass option in this adapter, and native web search is disabled.
-Per-conversation backend choice, web tools, streaming, and write-enabled tasks
-are outside this milestone.
+are separate from model command write permissions. Writable mode requires the
+explicit guest workspace configuration above. There is no sandbox-bypass option,
+and native web search stays disabled. Per-conversation backend choice, web tools,
+and streaming remain outside this implementation.
 
 Mount and run the same native client using the instructions below; the guest
 needs no Codex binary, credentials, Python, or protocol changes. After changing
@@ -129,7 +240,8 @@ python3 -m tools.p9client 'Reply with one short greeting.'
 
 QEMU user networking exposes host loopback as `10.0.2.2`; no additional port
 forward is needed for guest-to-host connections. The existing host:1564 →
-guest:564 export remains independent.
+guest:564 export remains independent. `chat.rc` accepts an optional
+`tcp!host!port` argument; its default is `tcp!10.0.2.2!5640`.
 
 ```rc
 srv -n tcp!10.0.2.2!5640 agentfs /n/agent

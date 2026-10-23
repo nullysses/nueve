@@ -1,8 +1,15 @@
 #!/bin/rc
 # Run in the rio window where the conversation should appear.
 # Debian: python3 -m agentfs
+address=tcp!10.0.2.2!5640
+if(~ $#* 1)
+	address=$1
+if(! ~ $#* 0 1){
+	echo 'usage: rc chat.rc [tcp!host!port]'
+	exit usage
+}
 service=agentfs.$pid
-srv -n tcp!10.0.2.2!5640 $service /n/agent
+srv -n $address $service /n/agent
 if(! ~ $status '')
 	exit $status
 rm /srv/$service

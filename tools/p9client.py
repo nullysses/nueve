@@ -5,8 +5,9 @@ from agentfs.ninep import Reader, pack, string
 
 
 class Client:
-    def __init__(self, host="127.0.0.1", port=5640, timeout=150):
-        self.sock = socket.create_connection((host, port), timeout)
+    def __init__(self, host="127.0.0.1", port=5640, timeout=150, sock=None):
+        self.sock = sock or socket.create_connection((host, port), timeout)
+        self.sock.settimeout(timeout)
         self.tag, self.nextfid = 0, 1
         self.rpc(100, pack("I", 65536) + string("9P2000"))
         self.rpc(104, pack("II", 0, 0xffffffff) + string("glenda") + string(""))

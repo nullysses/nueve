@@ -8,6 +8,7 @@ import subprocess
 from .backends import Codex, Echo, Ollama
 from .ninep import serve
 from .protocol import Agent
+from .guestfiles import GuestFiles
 
 
 def discover_model():
@@ -27,16 +28,28 @@ async def main():
     p.add_argument("--model", default=os.getenv("AGENT9_MODEL"))
     p.add_argument("--ollama-url", default=os.getenv("AGENT9_OLLAMA_URL", "http://127.0.0.1:11434"))
     p.add_argument("--timeout", type=float, default=120)
+    p.add_argument("--guest-root", default=os.getenv("AGENT9_GUEST_ROOT"),
+                   help="absolute host path of the writable 9P guest subtree")
+    p.add_argument("--guest-path", default=os.getenv("AGENT9_GUEST_PATH"),
+                   help="corresponding absolute path inside 9front")
     p.add_argument("--codex-workdir", default=os.getenv("AGENT9_CODEX_WORKDIR"),
-                   help="explicit absolute directory Codex may inspect (required for Codex)")
+                   help="absolute Codex cwd (required without --guest-root; must match it in writable mode)")
     p.add_argument("--codex-cli", default=os.getenv("AGENT9_CODEX_CLI", "codex"),
                    help="Codex executable path or command name, without arguments")
     args = p.parse_args()
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         p.error("timeout must be finite and positive")
+    files = None
+    if args.guest_root or args.guest_path:
+        try:
+            files = GuestFiles(args.guest_root, args.guest_path)
+            files.verify_mount()
+        except (OSError, ValueError) as exc:
+            p.error(str(exc))
     if args.backend == "codex":
         try:
-            backend = Codex(args.codex_workdir, args.codex_cli, args.model, args.timeout)
+            backend = Codex(args.codex_workdir or (files.root if files else None),
+                            args.codex_cli, args.model, args.timeout, files=files)
         except (ValueError, OSError) as exc:
             p.error(str(exc))
         model = args.model or "CLI default"
@@ -44,7 +57,7 @@ async def main():
         backend, model = Echo(), args.model or "echo"
     else:
         model = args.model or discover_model()
-        backend = Ollama(model, args.ollama_url, args.timeout)
+        backend = Ollama(model, args.ollama_url, args.timeout, files=files)
     server = await serve(Agent(backend, args.timeout), args.host, args.port)
     logging.warning("agent9 listening on %s:%s backend=%s model=%s", args.host, args.port, args.backend, model)
     async with server:

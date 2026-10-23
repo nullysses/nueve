@@ -9,7 +9,8 @@ MSIZE = 65536
 DMDIR = 0x80000000
 FILES = ("request", "response", "status", "error", "ctl")
 ASSETS = {"client.c": Path(__file__).parent.parent / "guest/client.c",
-          "chat.rc": Path(__file__).parent.parent / "guest/chat.rc"}
+          "chat.rc": Path(__file__).parent.parent / "guest/chat.rc",
+          "export-workspace.rc": Path(__file__).parent.parent / "guest/export-workspace.rc"}
 
 
 def pack(fmt, *values):
