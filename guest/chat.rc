@@ -1,0 +1,31 @@
+#!/bin/rc
+# Run in the rio window where the conversation should appear.
+# Debian: python3 -m agentfs
+service=agentfs.$pid
+srv -n tcp!10.0.2.2!5640 $service /n/agent
+if(! ~ $status '')
+	exit $status
+rm /srv/$service
+work=/tmp/agent9.$pid
+mkdir $work
+if(! ~ $status '')
+	exit $status
+cp /n/agent/client.c $work/agent9.c
+if(! ~ $status '')
+	exit $status
+cd $work
+# 9front uses 6c/6l for amd64 and 8c/8l for 386.
+switch($objtype){
+case amd64
+	cc=6c
+	ld=6l
+	obj=6
+case 386
+	cc=8c
+	ld=8l
+	obj=8
+case *
+	echo unsupported architecture: $objtype
+	exit architecture
+}
+$cc agent9.c && $ld -o agent9 agent9.$obj && ./agent9
