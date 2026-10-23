@@ -8,7 +8,7 @@ import subprocess
 from .backends import Codex, Echo, Ollama
 from .ninep import serve
 from .protocol import Agent
-from .guestfiles import GuestFiles
+from .guestfiles import GuestFiles, GuestMountError
 
 
 def discover_model():
@@ -44,7 +44,7 @@ async def main():
         try:
             files = GuestFiles(args.guest_root, args.guest_path)
             files.verify_mount()
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, GuestMountError) as exc:
             p.error(str(exc))
     if args.backend == "codex":
         try:
@@ -61,7 +61,11 @@ async def main():
     server = await serve(Agent(backend, args.timeout), args.host, args.port)
     logging.warning("agent9 listening on %s:%s backend=%s model=%s", args.host, args.port, args.backend, model)
     async with server:
-        await server.serve_forever()
+        try:
+            await server.serve_forever()
+        finally:
+            if files:
+                files.close()
 
 
 if __name__ == "__main__":

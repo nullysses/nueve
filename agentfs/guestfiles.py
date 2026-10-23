@@ -9,6 +9,10 @@ MAX_FILE = 65536
 MAX_ENTRIES = 128
 
 
+class GuestMountError(RuntimeError):
+    """The configured mapping is no longer the directory verified at startup."""
+
+
 class GuestFiles:
     def __init__(self, root, guest_path):
         if not root or not Path(root).is_absolute() or not Path(root).is_dir():
@@ -18,22 +22,73 @@ class GuestFiles:
             raise ValueError("guest path must name an explicit absolute guest subtree, not /")
         self.root, self.guest_path = str(Path(root).resolve()), str(guest)
         self.lock = threading.RLock()
+        self._root_fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        self._lost = False
+        try:
+            self._identity = self._fd_identity(self._root_fd)
+        except BaseException:
+            self.close()
+            raise
+
+    @staticmethod
+    def _fd_identity(fd):
+        st = os.fstat(fd)
+        info = Path(f"/proc/self/fdinfo/{fd}").read_text().splitlines()
+        mount_id = next(int(line.split()[1]) for line in info if line.startswith("mnt_id:"))
+        return mount_id, st.st_dev, st.st_ino
+
+    def close(self):
+        with self.lock:
+            fd, self._root_fd = self._root_fd, None
+            if fd is not None:
+                os.close(fd)
+
+    def __del__(self):
+        if getattr(self, "_root_fd", None) is not None:
+            self.close()
+
+    def assert_live(self):
+        """Never rebind an existing service to a replacement mount/directory."""
+        with self.lock:
+            if self._lost or self._root_fd is None:
+                raise GuestMountError("guest mount disappeared or changed; restart the backend after remounting")
+            try:
+                current = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                try:
+                    if self._fd_identity(current) != self._identity:
+                        raise OSError("mount identity mismatch")
+                    if self._fd_identity(self._root_fd) != self._identity:
+                        raise OSError("pinned directory identity mismatch")
+                finally:
+                    os.close(current)
+            except OSError as exc:
+                self._lost = True
+                raise GuestMountError("guest mount disappeared or changed; restart the backend after remounting") from exc
+
+    @contextmanager
+    def pinned_root(self):
+        with self.lock:
+            self.assert_live()
+            fd = os.dup(self._root_fd)
+        try:
+            yield fd
+        finally:
+            os.close(fd)
 
     def verify_mount(self):
         """Refuse a plain local directory if an export/mount has not started."""
+        self.assert_live()
         selected = None
         for line in Path("/proc/self/mountinfo").read_text().splitlines():
             left, right = line.split(" - ", 1)
-            mount = left.split()[4]
-            for escape, char in ((r"\040", " "), (r"\011", "\t"), (r"\012", "\n"), (r"\134", "\\")):
-                mount = mount.replace(escape, char)
-            if self.root == mount or self.root.startswith(mount.rstrip("/") + "/"):
-                if selected is None or len(mount) > len(selected[0]):
-                    selected = mount, right.split()[:2]
-        if not selected or not (selected[1][0] == "9p" or selected[1] == ["fuse", "nueve9p"]):
+            if int(left.split()[0]) == self._identity[0]:
+                selected = right.split()[:2]
+                break
+        if not selected or not (selected[0] == "9p" or selected == ["fuse", "nueve9p"]):
             raise ValueError("guest root must be on a mounted 9p or nueve9p filesystem; refusing a local directory")
-        if os.statvfs(self.root).f_flag & os.ST_RDONLY:
+        if os.fstatvfs(self._root_fd).f_flag & os.ST_RDONLY:
             raise ValueError("guest filesystem is mounted read-only")
+        self.assert_live()
 
     def instructions(self, codex=False):
         tools = ("Only your native shell/file tools are available; there are no guest_* functions. "
@@ -54,6 +109,8 @@ class GuestFiles:
                 f"The configured writable guest subtree is {self.guest_path}, exposed live over 9P "
                 f"at host path {self.root}. These are aliases for the SAME files, not copies. "
                 f"{tools} Do not access or change other guest paths. "
+                "The mount is pinned; if it disappears or changes, operations fail and the "
+                "backend must be restarted after remounting. "
                 "Changes are immediate and not rolled back on error, timeout, or cancellation. "
                 "Read back files after writing; report actual tool results, never pretend success.")
 
@@ -73,17 +130,26 @@ class GuestFiles:
 
     @contextmanager
     def _parent(self, parts):
-        fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            for part in parts[:-1]:
-                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+        with self.pinned_root() as root:
+            fd = os.dup(root)
+            try:
+                for part in parts[:-1]:
+                    child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                    os.close(fd)
+                    fd = child
+                    self._check_mount_fd(fd)
+                self.assert_live()
+                yield fd, parts[-1] if parts else "."
+            finally:
                 os.close(fd)
-                fd = child
-            yield fd, parts[-1] if parts else "."
-        finally:
-            os.close(fd)
+
+    def _check_mount_fd(self, fd):
+        if self._fd_identity(fd)[0] != self._identity[0]:
+            raise GuestMountError("operation crossed outside the pinned guest mount")
 
     def _check(self, fd):
+        self.assert_live()
+        self._check_mount_fd(fd)
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
             raise ValueError("only regular files without hard links are allowed")
@@ -94,6 +160,7 @@ class GuestFiles:
         self._check(fd)
         chunks, count = [], 0
         while True:
+            self.assert_live()
             data = os.read(fd, min(8192, MAX_FILE + 1 - count))
             if not data:
                 return b"".join(chunks).decode("utf-8")
@@ -112,10 +179,12 @@ class GuestFiles:
         os.lseek(fd, 0, os.SEEK_SET)
         offset = 0
         while offset < len(data):
+            self.assert_live()
             count = os.write(fd, data[offset:])
             if count <= 0:
                 raise OSError("short guest write")
             offset += count
+        self.assert_live()
         os.ftruncate(fd, len(data))
         os.lseek(fd, 0, os.SEEK_SET)
         result = self._read(fd)
@@ -125,6 +194,7 @@ class GuestFiles:
 
     def execute(self, name, arguments):
         with self.lock:
+            self.assert_live()
             if not isinstance(arguments, dict):
                 raise ValueError("tool arguments must be an object")
             fields = {"guest_list": ({"path"}, set()), "guest_read": ({"path"}, {"path"}),
@@ -142,10 +212,12 @@ class GuestFiles:
             with self._parent(parts) as (parent, leaf):
                 if name == "guest_mkdir":
                     os.mkdir(leaf, 0o700, dir_fd=parent)
+                    self.assert_live()
                     return {"created": True}
                 if name == "guest_list":
                     fd = os.open(leaf, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
                     try:
+                        self._check_mount_fd(fd)
                         with os.scandir(fd) as entries:
                             out = []
                             for entry in entries:
@@ -153,6 +225,7 @@ class GuestFiles:
                                     raise ValueError("directory exceeds 128 entry limit")
                                 out.append({"name": entry.name,
                                             "directory": entry.is_dir(follow_symlinks=False)})
+                        self.assert_live()
                         return sorted(out, key=lambda x: x["name"])
                     finally:
                         os.close(fd)

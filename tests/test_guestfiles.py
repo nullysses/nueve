@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 from pathlib import Path
 import tempfile
 import unittest
@@ -7,7 +8,7 @@ from unittest.mock import patch
 
 from agentfs.backends import Ollama
 from agentfs.codex import Codex
-from agentfs.guestfiles import GuestFiles, MAX_FILE
+from agentfs.guestfiles import GuestFiles, GuestMountError, MAX_FILE
 from tools.guest_mount import FileClient, decode_stat
 from agentfs.ninep import pack, string
 
@@ -18,6 +19,42 @@ class GuestFileTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.files = GuestFiles(str(self.root), "/usr/glenda/nueve")
+        self.addCleanup(self.files.close)
+
+    def test_directory_replacement_latches_failure_and_preserves_host_files(self):
+        old = self.root / "original"
+        mapped = self.root / "mapped"
+        mapped.mkdir()
+        files = GuestFiles(str(mapped), "/usr/glenda/nueve")
+        self.addCleanup(files.close)
+        mapped.rename(old)
+        mapped.mkdir()
+        (mapped / "protected").write_text("HOST")
+        with self.assertRaises(GuestMountError):
+            files.execute("guest_write", {"path": "protected", "content": "bad", "overwrite": True})
+        self.assertEqual((mapped / "protected").read_text(), "HOST")
+        (mapped / "protected").unlink()
+        mapped.rmdir()
+        old.rename(mapped)
+        with self.assertRaises(GuestMountError):
+            files.execute("guest_write", {"path": "new", "content": "bad"})
+
+    def test_pinned_traversal_cannot_fall_back_during_leaf_open(self):
+        mapped = self.root / "mapped"
+        mapped.mkdir()
+        files = GuestFiles(str(mapped), "/usr/glenda/nueve")
+        self.addCleanup(files.close)
+        original_open = os.open
+        def race(path, flags, *args, **kwargs):
+            if path == "new" and kwargs.get("dir_fd") is not None:
+                mapped.rename(self.root / "detached")
+                mapped.mkdir()
+            return original_open(path, flags, *args, **kwargs)
+        with patch("agentfs.guestfiles.os.open", side_effect=race):
+            with self.assertRaises(GuestMountError):
+                files.execute("guest_write", {"path": "new", "content": "bad"})
+        self.assertFalse((mapped / "new").exists())
+        self.assertEqual((self.root / "detached/new").read_bytes(), b"")
 
     def test_create_edit_read_and_directory(self):
         self.files.execute("guest_mkdir", {"path": "notes"})
@@ -92,10 +129,13 @@ class GuestFileTests(unittest.TestCase):
                 backend.chat([])
 
     def test_codex_workspace_mode_instructions_and_native_file_operations(self):
+        if not shutil.which("bwrap"):
+            self.skipTest("writable Codex integration requires bubblewrap")
         from test_codex import FakeCLI
         fake = FakeCLI()
         self.addCleanup(fake.close)
         files = GuestFiles(str(fake.workdir), "/usr/glenda/nueve")
+        self.addCleanup(files.close)
         executable = fake.script('''
             prompt = sys.stdin.read()
             assert "/usr/glenda/nueve" in prompt and os.getcwd() in prompt
@@ -110,6 +150,16 @@ class GuestFileTests(unittest.TestCase):
         self.assertEqual(files.execute("guest_read", {"path": "codex.txt"}), {"content": "after"})
         with self.assertRaisesRegex(ValueError, "must equal"):
             Codex(str(self.root), executable, files=files)
+
+    def test_codex_missing_namespace_helper_fails_closed(self):
+        executable = shutil.which("true")
+        backend = Codex(str(self.root), executable, files=self.files)
+        which = shutil.which
+        with patch("agentfs.codex.shutil.which", side_effect=lambda name: None if name == "bwrap" else which(name)):
+            with patch("agentfs.codex.subprocess.Popen") as spawn:
+                with self.assertRaisesRegex(RuntimeError, "requires bubblewrap"):
+                    backend.chat([])
+                spawn.assert_not_called()
 
     def test_9p_stat_decode_and_path_confinement(self):
         body = pack("HI", 0, 0) + pack("BIQ", 0, 0, 42)

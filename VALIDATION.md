@@ -119,3 +119,38 @@ command network access disabled). The `agent9` rio client was left connected to
 Codex on port 5641 at `you>`; Qwen remains available on port 5642. The original
 read-only server on 5640 was left untouched. The 9P/FUSE bridge and setup asset
 service remain running for this session; setup/export commands are in README.
+
+## Review fixes: mount identity and deep walks (2026-10-22)
+
+Automated check: `python3 -m unittest discover -s tests -v` — **36 tests pass,
+no skips** on Debian, outside the restrictive execution sandbox. Also ran
+`git diff --check` successfully.
+
+New regression coverage uses a strict local 9P2000 export peer and the production
+FUSE bridge on isolated temporary mounts. No running guest workspace was
+unmounted or changed. Tests cover 16-, 17-, and 32-component paths, a long scoped
+root, real create/write/stat/resize/read traffic, the 16-name Twalk ceiling,
+partial/error continuation cleanup, and continued use of the scoped root fid.
+The Qwen tool implementation creates, edits, and reads a 32-component file
+through that bridge; after lazy detachment it refuses create, overwrite, edit,
+read, and mkdir without changing the covered host directory. A replacement
+mount requires a new backend instance. Ordinary directory replacement and a
+replacement during leaf opening are also exercised.
+
+Fake Codex executable tests exercise the actual bubblewrap supervisor. Detaching
+after preflight but before namespace setup fails closed (this host's bwrap
+rejects the changed binding). Detaching after the CLI starts leaves relative and
+absolute accesses on the original guest export inside its private namespace;
+the host mapping monitor then reports mount loss and terminates/reaps the CLI.
+Tests assert that covered host files stay unchanged and the CLI PID is reaped.
+Missing bwrap also fails closed before process launch. Existing deadline,
+output-limit, detached-descendant cleanup, cancellation, and capacity tests pass.
+
+These checks use fake inference only: **no live Codex or Qwen inference, real
+9front export, or rio interaction was repeated for these review fixes**. Earlier
+live validation above describes the preceding implementation. Running services
+were left untouched; restart them (and the bridge for chunked walks) to load the
+fixes. Writable Codex now needs bwrap with `--bind-fd` and permitted unprivileged
+namespaces. Stop backend services before normal unmount to release pinned root
+descriptors. Already-started operations may complete on the original mount;
+changes remain nontransactional and are not rolled back.

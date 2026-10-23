@@ -36,6 +36,12 @@ class Codex:
         self.max_stdout, self.max_stderr = max_stdout, max_stderr
 
     def chat(self, messages):
+        if self.files:
+            with self.files.pinned_root() as root_fd:
+                return self._chat(messages, root_fd)
+        return self._chat(messages)
+
+    def _chat(self, messages, root_fd=None):
         # JSON preserves roles, order, Unicode, and multiline content without
         # letting prompt text become argv or shell syntax. No resume/session ID.
         environment = (self.files.instructions(codex=True) if self.files else
@@ -65,15 +71,27 @@ class Codex:
             argv += ["--model", self.model]
         argv.append("-")
         deadline = time.monotonic() + self.timeout
+        runner_args = []
+        if self.files:
+            bubblewrap = shutil.which("bwrap")
+            if bubblewrap is None:
+                raise RuntimeError("Writable Codex requires bubblewrap (bwrap with --bind-fd support)")
+            runner_args = ["--guest-root", str(root_fd), self.workdir,
+                           os.path.abspath(bubblewrap), "--"]
+            self.files.assert_live()
         try:
             runner = str(Path(__file__).with_name("_codex_runner.py"))
-            proc = subprocess.Popen([sys.executable, runner, *argv], cwd=self.workdir, shell=False,
+            proc = subprocess.Popen([sys.executable, runner, *runner_args, *argv],
+                                    cwd="/" if self.files else self.workdir, shell=False,
+                                    pass_fds=(root_fd,) if self.files else (),
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, start_new_session=True)
         except OSError as exc:
             raise RuntimeError(f"Cannot start Codex CLI: {exc}") from exc
         try:
             stdout, stderr = self._exchange(proc, prompt, deadline)
+            if self.files:
+                self.files.assert_live()
             if proc.returncode:
                 detail = " ".join(stderr.decode("utf-8", errors="replace").split())
                 detail = "".join(c for c in detail if c.isprintable())[-384:]
@@ -108,6 +126,8 @@ class Codex:
                 selector.register(stream, selectors.EVENT_WRITE if name == "stdin"
                                   else selectors.EVENT_READ, name)
             while selector.get_map() or proc.poll() is None:
+                if self.files:
+                    self.files.assert_live()
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise RuntimeError("Codex execution deadline exceeded")

@@ -74,6 +74,22 @@ exported, no file copies are synchronized, and the old rio export is independent
 Existing kernel 9P mounts can also be used. Backend startup verifies the mount,
 rejecting a local directory masquerading as a guest workspace.
 
+GuestFiles pins the verified directory with an open descriptor, recording its
+Linux mount ID, device, and inode. Path identity is rechecked during operations;
+loss/replacement latches an error until the backend is restarted. Qwen opens
+children relative to the pinned descriptor, never reopening its root by name
+for traversal. Writable Codex's supervisor uses bubblewrap's `--bind-fd` to bind
+that descriptor over the configured alias inside a private mount namespace.
+This closes the race between checking the mount and using cwd/absolute paths;
+namespace setup must succeed before the CLI runs. The adapter monitors the host
+mapping and terminates/reaps the job on loss. Already-started operations can
+finish on the original mount, without falling through to a host directory.
+Normal unmount requires stopping services to release their pinned descriptors.
+
+The bridge splits paths into Twalk requests of at most 16 names, including the
+initial scoped subtree. Continuations reuse an unopened fid. A failed or partial
+continuation clunks the intermediate fid without disturbing the scoped root.
+
 Codex uses native host file tools on this mount. Ollama receives five function
 schemas; Qwen requests operations, Nueve executes them on the same mount and
 adds structured tool results to the next model call. Only final assistant text

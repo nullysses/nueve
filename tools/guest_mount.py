@@ -64,11 +64,23 @@ class FileClient(Client):
         names = self.parts(path)
         fid = self.nextfid
         self.nextfid += 1
-        r = self.rpc(110, pack("IIH", getattr(self, "rootfid", 0), fid, len(names))
-                     + b"".join(map(string, names)))
-        if r.unpack("H")[0] != len(names):
-            raise OSError(errno.ENOENT, "incomplete 9P walk")
-        return fid
+        source, allocated = getattr(self, "rootfid", 0), False
+        try:
+            for offset in range(0, max(1, len(names)), 16):
+                chunk = names[offset:offset+16]
+                r = self.rpc(110, pack("IIH", source, fid, len(chunk))
+                             + b"".join(map(string, chunk)))
+                if r.unpack("H")[0] != len(chunk):
+                    raise OSError(errno.ENOENT, "incomplete 9P walk")
+                allocated, source = True, fid
+            return fid
+        except BaseException:
+            if allocated:
+                try:
+                    self.clunk(fid)
+                except OSError:
+                    pass  # preserve the original traversal/transport error
+            raise
 
     def opened(self, path, mode):
         fid = self.walk(path)

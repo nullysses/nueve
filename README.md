@@ -93,6 +93,22 @@ guest export is absent. Linux kernel 9P mounts and this `nueve9p` FUSE bridge ar
 accepted. Codex defaults its cwd to the guest mount; an explicit
 `--codex-workdir` must equal it in writable mode, avoiding a second writable root.
 
+Writable Codex additionally requires Debian's `bubblewrap` package (`bwrap`
+with `--bind-fd` support) and permitted unprivileged user/mount namespaces.
+Nueve passes a pinned directory descriptor into a private mount namespace;
+both cwd and absolute accesses to the host alias stay on that verified mount.
+Missing/unsupported bubblewrap or denied namespace setup fails the request;
+there is no pathname-only fallback. Read-only Codex and Qwen do not need bwrap.
+
+The service retains the root directory descriptor and its Linux mount ID,
+device, and inode. Qwen traverses relative to that descriptor and checks identity
+before operations; Codex checks before launch, during execution, and before
+returning an answer. Detaching or replacing the mapping produces an error and
+requires restarting the backend after remounting. Codex then terminates/reaps
+its invocation before releasing capacity. An operation already in flight can
+finish on the original guest filesystem, but cannot fall through to the covered
+Debian directory. Completed changes are not rolled back.
+
 Launch the native client inside rio using the corresponding fixed address.
 Use `/quit` before switching servers:
 
@@ -137,8 +153,10 @@ the answer but does not stop a running backend, which may finish more operations
 before its deadline; capacity remains reserved until work/cleanup ends. Avoid
 concurrent edits of the same file; file updates are not transactions.
 
-If the export disconnects, unmount with `fusermount -u "$PWD/.runtime/guest"`,
-restart the bridge and guest export, then restart/reconnect clients. Stop the
+If the export disconnects, stop the agent servers first to release their pinned
+mount descriptors, unmount with `fusermount -u "$PWD/.runtime/guest"`, restart
+the bridge and guest export, then restart the servers and reconnect clients. A
+normal unmount may report busy while a backend holds its descriptor. Stop the
 setup server when no longer needed. An existing reachable guest export can also
 be mounted using `python3 -m tools.guest_mount .runtime/guest --port PORT
 --subtree SUBTREE` on one command line. Keep unauthenticated 9P listeners on
@@ -329,6 +347,14 @@ timeouts, and connection errors. Codex tests use temporary fake executables and
 need no installed CLI, credentials, network inference, or payment. They cover
 arguments/context, final-only output, error/status over 9P, cancellation capacity,
 output limits, and termination/reaping of children and detached grandchildren.
+Bridge tests use a strict local 9P peer to enforce the 16-element walk limit,
+including deep file operations, scoped roots, partial walks, and fid cleanup.
+Mounted integration tests additionally require `python3-fuse`, `fusermount3`,
+and usable `/dev/fuse`; run them on the Debian host outside a restrictive sandbox.
+They create isolated temporary mounts and verify detach/replacement protection
+and 32-component paths through the production bridge. Writable fake-Codex tests
+also require bwrap and namespace permissions. These tests use no real guest or
+model. FUSE tests explicitly skip when the device or required tools are absent.
 See [VALIDATION.md](VALIDATION.md) for the earlier live Qwen/rio result and the
 separate Codex milestone validation record.
 

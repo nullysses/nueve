@@ -74,9 +74,23 @@ def main():
     signal.signal(signal.SIGINT, _stop)
     proc = None
     try:
+        argv = sys.argv[1:]
+        inherited = ()
+        if argv[:1] == ["--guest-root"]:
+            _, fd, root, bwrap, separator, *argv = argv
+            if separator != "--":
+                raise ValueError("invalid guest root supervisor arguments")
+            inherited = (int(fd),)
+            # The directory FD pins the verified mount even if the host path
+            # is detached/replaced before this process starts. Both cwd and
+            # absolute accesses use that mount inside this private namespace.
+            # Codex's inner workspace-write sandbox still sets tool permissions.
+            argv = [bwrap, "--unshare-user", "--bind", "/", "/",
+                    "--bind-fd", fd, root, "--chdir", root,
+                    "--die-with-parent", "--", *argv]
         # Inherit the adapter's pipes unchanged. No shell, buffering, or output
         # files; the adapter bounds input/output and the execution deadline.
-        proc = subprocess.Popen(sys.argv[1:], shell=False, start_new_session=True)
+        proc = subprocess.Popen(argv, shell=False, start_new_session=True, pass_fds=inherited)
         code = proc.wait()
     except Stop:
         code = 124
