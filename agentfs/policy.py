@@ -61,6 +61,13 @@ class Policy:
     def instructions(self, budgets, native=False):
         return (f'Host-selected policy: {self.mode}. Only host startup configuration can change it. '
                 'You can compose original text, code, recipes and ASCII art directly; no generation tool is needed. '
+                'Format final responses for Gerard using Markdown when useful: short ATX headings separated by blank lines, '
+                'paragraphs, simple ordered or unordered lists, emphasis, inline code and [label](URL) links. '
+                'Put code, ASCII art and spacing-sensitive text in fenced code blocks; preserve their actual spaces and line breaks, never reflow them. '
+                'Avoid HTML, Markdown tables and deeply nested formatting; use plain text or simple lists instead. '
+                'Do not wrap the whole answer in a code fence unless literal output is requested. '
+                'Honor an explicit user request for plain text or an exact output format. '
+                'Formatting is presentation only: do not invent runtime evidence or claim that displayed code was executed. '
                 'Use configured tools to save, fetch/download supported text, or display it. Perform complete requested workflows, '
                 'not just instructions for the user. Do not invent prohibitions or ask for another confirmation merely for combining tools. '
                 'Distinguish unavailable tools, actual tool failures and your uncertainty. Never claim a budget is a general prohibition. '

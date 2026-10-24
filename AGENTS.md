@@ -27,6 +27,11 @@ before changing transport, backend, startup, or guest integration. Read
 
 ## Rio input and verification
 
+- Both Codex and Qwen receive the shared Gerard Markdown guidance from host
+  instructions. Prefer supported headings/lists/emphasis/code/links; fence code
+  and ASCII art without reflowing it. Honor user-requested plain/exact output.
+  Formatting must never invent evidence or imply that displayed code executed.
+
 - Gerard questions/commands belong in its original console; its libdraw response
   surface is a separate read-only viewer with shortcuts. Keep raw response bytes
   separate from rendering and animation; never alter host history to style text.

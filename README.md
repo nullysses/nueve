@@ -87,6 +87,11 @@ its original rio **console** at `you>`. A second native libdraw window, labeled
 not in the response window. The inherited namespace of the separate native window
 executor stays attached to the original chat desktop; the display does not move it.
 
+Both Codex and Qwen receive host instructions to use this Markdown subset when
+helpful, fence code/ASCII art, and honor explicit plain-text or exact-format
+requests. Restart the host server to load updated instructions; Gerard's renderer
+needs no backend-specific setting.
+
 The response surface supports ATX headings (`#` through `######`), paragraphs,
 ordered/unordered lists, emphasis, inline code, backtick/tilde fenced code blocks,
 and Markdown links. Headings/bold use heavier strokes; emphasis is blue and

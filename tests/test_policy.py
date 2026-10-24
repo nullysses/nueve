@@ -278,6 +278,9 @@ class HostConfigurationTests(unittest.TestCase):
             answer = backend.chat([{'role': 'user', 'content': 'Compose ASCII art here.'}])
         self.assertIn(ART, answer)
         self.assertIn('ASCII art directly', request.call_args.args[0][0]['content'])
+        self.assertIn('Format final responses for Gerard using Markdown', request.call_args.args[0][0]['content'])
+        self.assertIn('ASCII art and spacing-sensitive text in fenced code blocks', request.call_args.args[0][0]['content'])
+        self.assertIn('Honor an explicit user request for plain text', request.call_args.args[0][0]['content'])
         self.assertEqual(answer.history_text, ART)
 
     def test_mcp_helper_enforces_configured_host_call_budget(self):

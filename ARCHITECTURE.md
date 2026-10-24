@@ -24,6 +24,11 @@ permission before replacing a previously installed read-only copy.
 
 ## Gerard display boundary
 
+Shared host policy instructions ask both Codex and Qwen to format answers using
+Gerard's supported Markdown subset, preserving literal code/ASCII in fences and
+honoring explicit plain/exact output requests. This changes prompt guidance only;
+the same renderer consumes either backend's unchanged response bytes.
+
 Input stays in the original console; a focused native response surface is an
 incremental companion, not a new conversation protocol or full workspace. The
 surface forks **after** the namespace-local window executor and creates its own

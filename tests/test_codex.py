@@ -72,6 +72,9 @@ class CodexTests(unittest.TestCase):
         self.assertEqual(backend.chat(messages[-1:]), expected)
         records = [json.loads(line) for line in (self.fake.workdir / "invocations.jsonl").read_text().splitlines()]
         for record, context in zip(records, (messages, messages[-1:])):
+            self.assertIn("Format final responses for Gerard using Markdown", record["prompt"])
+            self.assertIn("ASCII art and spacing-sensitive text in fenced code blocks", record["prompt"])
+            self.assertIn("Honor an explicit user request for plain text", record["prompt"])
             self.assertEqual(json.loads(record["prompt"].split("Conversation (JSON):\n", 1)[1]), context)
             self.assertEqual(record["cwd"], str(self.fake.workdir))
             self.assertEqual(record["sid"], record["pid"])

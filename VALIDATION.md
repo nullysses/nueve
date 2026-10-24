@@ -914,3 +914,45 @@ For ambiguous literal content use fences or raw view; multiline/preformatted tex
 pans horizontally. Original response bytes remain available for native copying,
 saving and diagnostics. Cancellation abandons the result and never claims that
 backend work or previously delivered effects were stopped/rolled back.
+
+## Shared Gerard Markdown response guidance (2026-10-24)
+
+Both backend prompts now receive shared `Policy.instructions` guidance to use
+Gerard's supported Markdown when helpful: ATX headings, paragraphs, simple lists,
+emphasis, inline code and explicit link destinations. Code/ASCII art and
+spacing-sensitive content belong in fences with original spaces and actual line
+breaks; unsupported HTML/tables/deep nesting are discouraged. Explicit plain-text
+or exact-format requests take precedence. Presentation does not imply execution
+or authorize invented runtime evidence. Durable guidance is also in `AGENTS.md`.
+
+Automated: **161 tests passed** (`python3 -m unittest discover -s tests -v`,
+15.317 seconds), no skips; `git diff --check` passed. Existing fake Codex and
+mocked Ollama payload tests now verify actual delivery of the guidance; supplied
+conversation JSON remains unchanged. No CLI flags, tool authority, protocol,
+renderer or raw-response behavior changed. No live/paid Codex invocation or new
+rio visual validation was performed. Running host processes must restart to load
+these prompt changes; the existing Gerard renderer already supports both backends.
+
+## Recovery from stale served Gerard assets (2026-10-24)
+
+The guest reported `can't stat /n/agent/surface.c` when connecting to the normal
+combined server. Direct 9P inspection found that both existing services on 5643
+and 5645 still lacked that asset, while the isolated 5667 preview service served
+it. These were old in-memory asset tables, not a missing repository file.
+
+To preserve active conversations and the verified workspace export, a fresh
+combined server was started on loopback 5669, with Codex default, Ollama enabled,
+`--guest-root /home/ulises/projects/9agent/.runtime/guest`,
+`--guest-path /usr/glenda/nueve --web-fetch --resources-rio --policy experimental
+--budget-preset development`. Independent checks verified mount identity, both
+backend names, default Codex, experimental mode, discovered Qwen
+`qwen3:4b-instruct-2507-q4_K_M`, and byte-for-byte equality of **all 12** served
+build assets with the working tree. The temporary metadata conversation was
+closed. No inference, paid API use or new native visual validation occurred.
+
+Guest connection for this running service:
+` srv -n tcp!10.0.2.2!5669 gerard-current /n/gerard-current `, then
+`rc /n/gerard-current/chat.rc tcp!10.0.2.2!5669` in the intended rio shell.
+Old services, guest exports and VM were left running. This extra port is a
+non-disruptive session recovery, not a new default; normal startup remains 5645
+when its host processes are restarted from the current code.
