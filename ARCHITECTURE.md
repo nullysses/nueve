@@ -22,6 +22,40 @@ console. This export and the writable workspace bridge remain independent of
 the native chat client's lifetime. Launcher installation restores owner write
 permission before replacing a previously installed read-only copy.
 
+## Gerard display boundary
+
+Input stays in the original console; a focused native response surface is an
+incremental companion, not a new conversation protocol or full workspace. The
+surface forks **after** the namespace-local window executor and creates its own
+window with libdraw `newwindow`/`initdraw`. Thus drawing/keyboard events affect
+only the response window, not the executor's rio namespace or console input.
+Libevent supplies keyboard, mouse, resize and a 450 ms timer. It opens the new
+window's console for its keyboard; there is no focus/keyboard injection.
+
+The input process reads the existing bounded response to EOF and retains exactly
+those bytes in local `response.N` files. Only a completed snapshot is published
+as `Done`; errors publish `error.N` separately and retain any partial raw bytes.
+The viewer polls **local UI state**, not rio transcripts or remote inference
+status, and never rewrites source bytes. Complete sequence/state records ignore
+partial reads and stale generations. Working animation occupies only a drawing
+header and never enters response/history/executor files. Inference, resources,
+policies, cancellation semantics and capacity accounting stay on the host.
+Drawing can fail/close independently, with raw console compatibility. The parent
+cleans up its response-view process group; the view also checks parent liveness.
+
+The display parser preserves code/indented/multiline spacing and uses a fixed
+font. Prose may soft-wrap; preformatted rows pan horizontally. Inline markup is
+styled locally, HTML remains literal, link destinations stay visible and inert.
+Copy writes raw bytes to snarf; no generated command is executed. Known runtime
+and source-attribution envelopes receive separate amber presentation. These
+unstructured labels are not authentication: execution truth still comes from
+host records and the guest's confirmed operation results, never the renderer.
+
+Additional read-only build assets use a separate QID range starting at 16, leaving
+existing assets and backend-discovery QIDs unchanged. Setup reuse validates all
+assets, preventing an old server's static asset table from serving a new launcher
+that it cannot fully build. No backend transport or file authority is expanded.
+
 ## Inspected baseline (2026-10-22)
 
 The repository initially contained only `agent9.py` and an empty editor backup.
@@ -73,8 +107,17 @@ for the prototype and installation/testing; the new agent never reads rio text.
 * `agentfs/_codex_runner.py`: private per-invocation Linux supervisor; a child
   subreaper which terminates/reaps the CLI and descendants, including helpers
   that create separate sessions. No shell or Codex conversation state lives here.
-* `guest/client.c`: native 9front C client using open/read/write and libbio.
-  It reads the window console and prints responses to the same rio window.
+* `guest/client.c`: Gerard, Nueve’s native 9front C client using open/read/write and libbio.
+  It reads questions/commands from the original rio console and preserves its
+  existing conversation and independently forked window executor.
+* `guest/surface.c`: retains bounded, byte-exact local response snapshots and
+  publishes complete sequence/state records for a separate native response view.
+* `guest/viewer.c`: a libdraw/libevent process in its own new rio window; 450 ms
+  timer redraws only a fixed status header while the parent blocks on 9P response
+  reads. It lays out the latest parsed answer, scrolls, copies raw bytes to snarf,
+  and sends the existing cancel control; no backend logic or shell execution.
+* `guest/markdown.c`, `guest/viewstate.c`: independently testable display-only C
+  parser and local sequence/animation lifecycle. The source buffer is immutable.
 
 No HTTP client, Python runtime, or model is installed in the guest. Model output
 is displayed as text and is never interpreted as a command. The filesystem

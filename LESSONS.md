@@ -925,3 +925,110 @@ Known atomic create collisions are failures, not uncertain writes: treating an
 existing directory as unknown would unnecessarily stop ordinary follow-up work.
 Actual short writes, mount loss and lost/timeout acknowledgments remain uncertain
 and must never trigger an automatic mutation retry.
+
+## 2026-10-24: Gerard formatting and a native working indicator
+
+### Mechanism and source inspection
+
+A rio console is not an ANSI terminal. Gerard does not attempt carriage-return,
+backspace, transcript-replacement or keystroke animation. Questions/commands stay
+in the original console; a separate native libdraw/libevent response surface
+redraws its own fixed header. Code/ASCII uses fixed-width text; raw response bytes
+are retained separately and never changed by Markdown styling.
+
+Installed manuals were collected by the operator through the existing authorized
+workspace (26457 bytes), then inspected through pinned GuestFiles:
+
+```rc
+cat /sys/man/2/event /sys/man/2/graphics /sys/man/2/window > /usr/glenda/nueve/gerard-draw-manuals.txt
+```
+
+Relevant upstream sources, also inspected, are the 9front
+[`event(2)` manual](https://github.com/9front/9front/blob/front/sys/man/2/event),
+[`graphics(2)` manual](https://github.com/9front/9front/blob/front/sys/man/2/graphics),
+[`newwindow.c`](https://github.com/9front/9front/blob/front/sys/src/libdraw/newwindow.c),
+[`event.c`](https://github.com/9front/9front/blob/front/sys/src/libdraw/event.c), and
+[`keyboard.h`](https://github.com/9front/9front/blob/front/sys/include/keyboard.h).
+`newwindow` attaches through inherited `$wsys` with its own namespace;
+`initdraw`/`getwindow` connect/reconnect drawing; `einit` opens the new window's
+console/mouse; `etimer` provides a repeating millisecond event with no accumulating
+timer backlog. The existing window executor forks **before** the response view,
+so the latter cannot retarget the executor into its own newly created window.
+
+The input process still reads the existing response file to EOF. It writes raw
+`response.N` files in its private build directory, then publishes a complete
+local `N Done` record; error text uses `error.N`/`N Error`. The viewer accepts only
+complete, known sequence/state records and polls this local UI state every 450 ms.
+It does not poll the remote transcript, change history or send animation through
+window requests. A state publication failure closes the view instead of leaving
+a misleading busy indicator. Parent/viewer exit cleanup and ordinary console
+fallback remain independent of the host's bounded worker/cancellation accounting.
+
+### Reproduction and evidence boundaries
+
+Normal build (after restarting a host with the new read-only asset table):
+
+```rc
+rc /n/agent/chat.rc tcp!10.0.2.2!5645
+# Console-only compatibility:
+rc /n/agent/chat.rc tcp!10.0.2.2!5645 console
+```
+
+An isolated test server was started from the repository with
+`python3 /tmp/nueve-gerard-preview.py`, listening on 5667. Its `preview` backend
+waits four seconds and returns a fixed Markdown/UTF-8/HTML/code/cat/99-line scroll
+fixture; `fail` raises an intentional backend error; `slow` exceeds its 12-second
+protocol deadline. It also registers the installed local Qwen and the existing
+scoped rio resource. This temporary diagnostic is not a production provider or
+new committed feature. The operator built it in a spare rio shell:
+
+```rc
+srv -n tcp!10.0.2.2!5667 gerard-preview /n/gerard-preview
+rc /n/gerard-preview/chat.rc tcp!10.0.2.2!5667
+```
+
+The operator reported the build looked fine, then clarified they could not type
+into the response window. The response surface is intentionally read-only;
+questions must go into `you>` in the original console. A permanent header hint
+was added after that usability finding. The operator then explicitly confirmed:
+“got it, animation works.” Filesystem inspection independently showed preview
+conversation 1, request `1 done`, and a connected namespace resource. Those checks
+prove native compilation/connection and user-observed animation; they do not by
+themselves prove all styling, copy, scrolling, failure or cancellation appearances.
+Final verification details belong in `VALIDATION.md`.
+
+A new client source asset table must not collide with `/backends`' existing QID 8.
+The new files use QIDs starting at 16, preserving the original five asset QIDs.
+Setup reuse checks **all** current assets, not just unchanged `start.rc`: an old
+server's static path table could otherwise return the new launcher yet reject its
+new parser/viewer files. Only the already identified local setup process may be
+upgraded; unrelated listeners and active combined servers remain untouched.
+
+Automated reproduction uses the actual portable guest C parser/state machine,
+plus the actual surface writer with POSIX syscall shims (not a second Python
+implementation). Tests cover immutable originals, raw byte snapshots, terminal
+states, partial/stale records, UTF-8, malformed markup, code spacing and limits:
+
+```sh
+python3 -m unittest discover -s tests -p test_gerard.py -v
+python3 -m unittest discover -s tests -v
+git diff --check
+```
+
+Use these lessons when extending drawn client surfaces: label where input goes,
+keep raw content independent, distinguish UI lifecycle from inference lifecycle,
+and require human visual evidence for appearance. A matching protocol result is
+still insufficient evidence that a drawn page or animation looks correct.
+
+Final live retry: the user rebuilt from the same isolated server, sent the
+formatting fixture, then `/reset`, `/backend ollama`, and
+`Show me guacamole_recipe.txt in a new window.` They confirmed readability,
+spacing, scrolling and the new file window. The initially reported missing later
+response was explicitly retracted; no root cause was inferred. Filesystem query
+of conversation 2 showed request `3 done` and retained rio operation sequence 1,
+confirmed native window 8, displayed 697 bytes with SHA-256
+`d6eb8372240e18ce200884ed25319d7a5b9b3c3c6088d8ba898ccbbd750f15dc`, matching
+pinned source readback. The latest turn had no resource writes: the old result is
+proof of that earlier display, not fresh evidence for request 3. A consecutive
+snapshot regression was added. Copy/raw and all terminal-state appearances were
+not separately human-validated; keep their automated evidence distinct.

@@ -1,5 +1,8 @@
 # Nueve working instructions
 
+The project is Nueve; its native rio chat client is named Gerard. Preserve
+existing protocol paths and historical `agent9` export compatibility when naming UI.
+
 Read `README.md`, `ARCHITECTURE.md`, and the relevant entries in `VALIDATION.md`
 before changing transport, backend, startup, or guest integration. Read
 `LESSONS.md` before debugging rio input or the optional window export.
@@ -23,6 +26,13 @@ before changing transport, backend, startup, or guest integration. Read
   not prove preceding commands succeeded.
 
 ## Rio input and verification
+
+- Gerard questions/commands belong in its original console; its libdraw response
+  surface is a separate read-only viewer with shortcuts. Keep raw response bytes
+  separate from rendering and animation; never alter host history to style text.
+- Rebuild/relaunch the native client after parser/viewer changes. New served build
+  assets also require a host process with the updated asset manifest. Verify
+  drawn appearance/animation manually; protocol completion alone proves neither.
 
 - Prefer the generic resource filesystem when configured: discover the trusted
   catalog, write a complete control message, and inspect its separate result.

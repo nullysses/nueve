@@ -14,7 +14,9 @@ ASSETS = {"client.c": Path(__file__).parent.parent / "guest/client.c",
           "chat.rc": Path(__file__).parent.parent / "guest/chat.rc",
           "export-workspace.rc": Path(__file__).parent.parent / "guest/export-workspace.rc",
           "start.rc": Path(__file__).parent.parent / "guest/start.rc",
-          "windows.c": Path(__file__).parent.parent / "guest/windows.c"}
+          "windows.c": Path(__file__).parent.parent / "guest/windows.c",
+          **{name: Path(__file__).parent.parent / "guest" / name for name in
+             ("surface.c", "surface.h", "viewer.c", "markdown.c", "markdown.h", "viewstate.c", "viewstate.h")}}
 
 
 def pack(fmt, *values):
@@ -86,7 +88,8 @@ class Connection:
         elif path[0] == "clone":
             number = 1
         elif path[0] in ASSETS:
-            number = 2 + list(ASSETS).index(path[0])
+            index = list(ASSETS).index(path[0])
+            number = 2 + index if index < 5 else 16 + index - 5
         elif path == ("backends",):
             number = 8
         elif len(path) >= 2 and path[1] == "resources":

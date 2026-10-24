@@ -1,6 +1,7 @@
 #include <u.h>
 #include <libc.h>
 #include <bio.h>
+#include "surface.h"
 
 char *root = "/n/agent";
 char id[32];
@@ -55,7 +56,7 @@ showbackend(void)
 {
 	print("backend: ");
 	if(showfile("backend", 0) < 0)
-		fprint(2, "agent9 backend: %r\n");
+		fprint(2, "Gerard backend: %r\n");
 }
 
 int
@@ -87,6 +88,7 @@ interrupted(void*, char *message)
 		alarm(5000); /* also bound cleanup/clunk after an interrupted operation */
 		noted(NCONT);
 	}
+	surfaceclose();
 	noted(NDFLT);
 }
 
@@ -94,10 +96,12 @@ void
 main(int argc, char **argv)
 {
 	Biobuf input;
-	char *line, buf[4096];
+	char *line, buf[4096], error[ERRMAX];
+	int console;
 	int fd, n, length, off, wrote;
 
-	if(argc > 1)
+	console = argc > 1 && strcmp(argv[1], "-c") == 0;
+	if(argc > 1 && !console)
 		root = argv[1];
 	notify(interrupted);
 	alarm(15000);
@@ -112,10 +116,12 @@ main(int argc, char **argv)
 	id[n] = 0;
 	if(id[n-1] == '\n')
 		id[n-1] = 0;
-	print("agent9 conversation %s; /reset clears history, /quit exits\n", id);
+	print("Gerard conversation %s; /reset clears history, /quit exits\n", id);
 	print("/backends lists names; /backend shows capabilities; /backend NAME selects\n");
 	showbackend();
 	startwindows();
+	if(!console)
+		surfacestartup(root, id);
 	alarm(0);
 	Binit(&input, 0, OREAD);
 	for(;;){
@@ -134,7 +140,7 @@ main(int argc, char **argv)
 		alarm(150000);
 		if(strcmp(line, "/backends") == 0){
 			if(showfile("backends", 1) < 0)
-				fprint(2, "agent9 backends: %r\n");
+				fprint(2, "Gerard backends: %r\n");
 			alarm(0);
 			free(line);
 			continue;
@@ -143,9 +149,9 @@ main(int argc, char **argv)
 			if(line[8] == 0){
 				showbackend();
 				if(showfile("capabilities", 0) < 0)
-					fprint(2, "agent9 capabilities: %r\n");
+					fprint(2, "Gerard capabilities: %r\n");
 			}else if(selectbackend(line+9) < 0)
-				fprint(2, "agent9 backend switch rejected: %r\n");
+				fprint(2, "Gerard backend switch rejected: %r\n");
 			else
 				showbackend();
 			alarm(0);
@@ -154,21 +160,21 @@ main(int argc, char **argv)
 		}
 		if(strcmp(line, "/reset") == 0){
 			if(control("reset") < 0)
-				fprint(2, "agent9: %r\n");
+				fprint(2, "Gerard: %r\n");
 			alarm(0);
 			free(line);
 			continue;
 		}
 		length = strlen(line);
 		if(length > 16384){
-			fprint(2, "agent9: question exceeds 16384 bytes\n");
+			fprint(2, "Gerard: question exceeds 16384 bytes\n");
 			alarm(0);
 			free(line);
 			continue;
 		}
 		fd = agentopen("request", OWRITE|OTRUNC);
 		if(fd < 0){
-			fprint(2, "agent9 request: %r\n");
+			fprint(2, "Gerard request: %r\n");
 			alarm(0);
 			free(line);
 			continue;
@@ -181,24 +187,29 @@ main(int argc, char **argv)
 		close(fd);
 		free(line);
 		if(off != length || control("submit") < 0){
-			fprint(2, "agent9 submit: %r\n");
+			fprint(2, "Gerard submit: %r\n");
 			alarm(0);
 			continue;
 		}
+		surfacebegin();
 		fd = agentopen("response", OREAD);
 		if(fd < 0){
-			fprint(2, "agent9 response: %r\n");
+			rerrstr(error, sizeof error);
+			surfaceend(error);
 			alarm(0);
 			continue;
 		}
-		print("agent> ");
 		while((n = read(fd, buf, sizeof buf)) > 0)
-			write(1, buf, n);
-		if(n < 0)
-			fprint(2, "\nagent9: %r\n");
+			surfaceappend(buf, n);
+		if(n < 0){
+			rerrstr(error, sizeof error);
+			surfaceend(error);
+		}else
+			surfaceend(nil);
 		close(fd);
 		alarm(0);
 	}
+	surfaceclose();
 	alarm(5000);
 	control("close");
 	alarm(0);

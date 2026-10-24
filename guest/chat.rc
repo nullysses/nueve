@@ -2,10 +2,10 @@
 # Run in the rio window where the conversation should appear.
 # Debian: python3 -m agentfs
 address=tcp!10.0.2.2!5640
-if(~ $#* 1)
+if(~ $#* 1 2)
 	address=$1
-if(! ~ $#* 0 1){
-	echo 'usage: rc chat.rc [tcp!host!port]'
+if(! ~ $#* 0 1 2){
+	echo 'usage: rc chat.rc [tcp!host!port] [console]'
 	exit usage
 }
 service=agentfs.$pid
@@ -13,16 +13,21 @@ srv -n $address $service /n/agent
 if(! ~ $status '')
 	exit $status
 rm /srv/$service
-work=/tmp/agent9.$pid
+work=/tmp/gerard.$pid
 mkdir $work
 if(! ~ $status '')
 	exit $status
-cp /n/agent/client.c $work/agent9.c
+cp /n/agent/client.c $work/gerard.c
 if(! ~ $status '')
 	exit $status
 cp /n/agent/windows.c $work/windows.c
 if(! ~ $status '')
 	exit $status
+for(source in surface.c surface.h viewer.c markdown.c markdown.h viewstate.c viewstate.h){
+	cp /n/agent/$source $work/$source
+	if(! ~ $status '')
+		exit $status
+}
 cd $work
 # 9front uses 6c/6l for amd64 and 8c/8l for 386.
 switch($objtype){
@@ -38,4 +43,10 @@ case *
 	echo unsupported architecture: $objtype
 	exit architecture
 }
-$cc agent9.c && $cc windows.c && $ld -o agent9 agent9.$obj windows.$obj && ./agent9
+$cc gerard.c && $cc windows.c && $cc surface.c && $cc viewer.c && $cc markdown.c && $cc viewstate.c && $ld -o gerard gerard.$obj windows.$obj surface.$obj viewer.$obj markdown.$obj viewstate.$obj
+if(! ~ $status '')
+	exit $status
+if(~ $#* 2 && ~ $2 console)
+	./gerard -c
+if not
+	./gerard

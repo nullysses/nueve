@@ -1,6 +1,7 @@
-# 9agent
+# Nueve
 
-A native rio conversation with a Debian-hosted model backend, through a synthetic
+Gerard is Nueve’s native rio chat client, connected to a Debian-hosted model
+backend through a synthetic
 9P2000 filesystem. Python 3.10+ standard library on Debian; standard 9front tools
 and its C compiler in the guest. The core service uses the standard library;
 the optional guest mount bridge uses Debian's `python3-fuse`. No SSH or web UI
@@ -8,6 +9,8 @@ is required.
 Ollama and echo run locally without paid inference; the optional Codex backend
 uses the Debian user's Codex account and its applicable usage/billing limits.
 
+The project and launcher remain named Nueve (`nueve`). The historical `agent9`
+export label and service names remain compatible with development helpers.
 The original transcript-polling `agent9.py` is unchanged. See
 [ARCHITECTURE.md](ARCHITECTURE.md) for the inspected baseline and component split.
 
@@ -75,6 +78,79 @@ or mount loss stop the session instead of silently reconnecting to a replacement
 mount. Restart the supervisor and rerun `nueve` after repairing a lost export.
 In-memory chat histories are not restored. The host cannot type into an
 unexported rio window: the first guest bootstrap remains manual.
+
+## Gerard response surface
+
+Gerard keeps questions and `/reset`, `/backends`, `/backend [NAME]`, `/quit` in
+its original rio **console** at `you>`. A second native libdraw window, labeled
+**Gerard — responses**, displays the latest answer. Type questions in the console,
+not in the response window. The inherited namespace of the separate native window
+executor stays attached to the original chat desktop; the display does not move it.
+
+The response surface supports ATX headings (`#` through `######`), paragraphs,
+ordered/unordered lists, emphasis, inline code, backtick/tilde fenced code blocks,
+and Markdown links. Headings/bold use heavier strokes; emphasis is blue and
+underlined; inline code and preformatted blocks have a shaded background. All
+text uses a fixed font. Hard line breaks are retained; single-line prose wraps
+at character boundaries, while code, indented text, spacing-sensitive art and
+explicitly multiline text blocks scroll horizontally. Tabs in preformatted text
+use eight-column stops. Put ASCII art/code in fences for unambiguous literal
+rendering: unsupported or ambiguous Markdown remains readable rather than being
+a complete CommonMark implementation. Nested inline styles and reference-style
+links are not fully interpreted. HTML stays inert text. No code or link executes.
+
+Links display their label **and full destination**, and file references remain
+visible. This increment has no clickable lookup/plumbing or arbitrary text
+selection inside the drawn response: use Copy raw, the raw view, or open/cat its
+snapshot in a native editor/console for selection and saving. Rio's selection,
+scrolling and input in the original console are not rewritten by animation.
+
+In the response window:
+
+- Mouse wheel / Up / Down / Page Up / Page Down: vertical scrolling; Home/End jump.
+- Left/Right: horizontal scrolling of preformatted text.
+- `r`: toggle Markdown/raw; `c`: copy the **exact displayed snapshot** to `/dev/snarf`.
+- Button 2 menu: Copy raw, Toggle raw, Abandon result.
+- `x` while working: send the existing conversation `cancel` control. This abandons
+  the result; the backend worker may continue and retains its capacity reservation
+  until it finishes/cleans up. Cancellation does not roll back prior effects.
+- `q` / normal rio close: close only the response view. The conversation remains
+  in its input console and subsequent responses fall back to raw console output.
+
+After accepted submit, a fixed header cycles `Working.`, `Working..`, `Working...`
+at 450 ms intervals. A separate drawing/event process remains responsive while
+response I/O blocks. The header stops on completion/error/cancellation/disconnect;
+it is not console carriage-return/backspace output. Previous answer content can
+stay visible while the next turn works. Known host runtime-envelope/attribution
+sections are shaded amber, separate from assistant text; this is presentation,
+not a new provenance/security boundary or proof inferred from model prose.
+
+Each run retains exact response bytes (up to the protocol's 262144-byte bound)
+in `/tmp/gerard.<launcher-pid>/response.N`, printed in the input console.
+`error.N` contains client/transport diagnostics separately; on a failed read,
+`response.N` may contain only the bytes received before failure. `view.state` is
+local UI state only. No animation is added to response snapshots, the host's
+response file/history, or the window-executor protocol. Snapshots/build directories
+remain until removed or the guest's temporary filesystem is cleared; they are
+not model-writable workspace files and are not a persistent conversation store.
+
+The new automated parser/state/snapshot tests use the host system C compiler
+(`cc`); they skip when it is unavailable. This is a test-only requirement.
+
+The normal `nueve` / `chat.rc` launcher builds the surface with 9front's existing
+C compiler, libdraw and libevent (no new guest dependencies). An older host must
+be restarted to register the new read-only source assets; the development
+supervisor checks the complete setup asset set before reusing its setup service.
+Re-running `chat.rc` rebuilds the native binary; active clients do not reload it.
+For the console-only compatibility path:
+
+```rc
+rc /n/agent/chat.rc tcp!10.0.2.2!5645 console
+```
+
+If drawing initialization fails, Gerard also falls back to the console. The
+surface is intentionally a latest-response viewer, not the future full Gerard
+workspace, an interactive terminal, a browser, or an executable Markdown surface.
 
 ## Host workflow policy and budgets
 
@@ -816,7 +892,7 @@ request, **which uses real account inference**, is:
 python3 -m tools.p9client 'Reply with one short greeting.'
 ```
 
-## Start inside the agent9 rio window
+## Start Gerard inside rio
 
 QEMU user networking exposes host loopback as `10.0.2.2`; no additional port
 forward is needed for guest-to-host connections. The existing host:1564 →
@@ -828,10 +904,10 @@ srv -n tcp!10.0.2.2!5640 agentfs /n/agent
 rc /n/agent/chat.rc
 ```
 
-`chat.rc` establishes a fresh mount, copies the fixed client source into a new
-`/tmp/agent9.<pid>` directory, compiles with 6c/6l or 8c/8l, and starts the client
-in this window. It removes its temporary `/srv` entry after mounting. Type a
-question at `you>`. `/reset` clears the model's history; `/quit` closes the
+`chat.rc` establishes a fresh mount, copies the fixed client/executor/parser/drawing sources into a new
+`/tmp/gerard.<pid>` directory, compiles with 6c/6l or 8c/8l, and starts the input client
+in this window plus its response surface. It removes its temporary `/srv` entry after mounting. Type a
+question at `you>`; replies appear after `Gerard>`. `/reset` clears the model's history; `/quit` closes the
 conversation. `/backends` and `/backend [NAME]` discover and select registered
 backends as described above. Each line is one question. Filesystem clients can submit multiline
 questions directly. Build directories are intentionally retained for inspection.
@@ -849,6 +925,10 @@ memory and are lost on service restart.
 /client.c               fixed native client installation asset, read-only
 /chat.rc                fixed launcher installation asset, read-only
 /windows.c              fixed native rio executor source, read-only
+/surface.c, /surface.h  local raw snapshots and response-view lifecycle, read-only
+/viewer.c               native libdraw response surface source, read-only
+/markdown.c, /markdown.h display-only Markdown parser source/header, read-only
+/viewstate.c, /viewstate.h local animation state machine source/header, read-only
 /<id>/request           staged UTF-8 prompt, read/write
 /<id>/ctl               submit, cancel, reset, close (one command per write)
 /<id>/response          read-only answer; read blocks until completion

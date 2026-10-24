@@ -814,3 +814,103 @@ has unknown outcome and must not be retried automatically. The local trusted-gue
 assumption of the existing 9P service is unchanged. The isolated 5648 test service
 is left available for the rebuilt client; it is separate from normal session
 services and does not enable Brave search or paid inference.
+
+## Gerard client naming (2026-10-24)
+
+The native rio client is now Gerard: startup banner, assistant prompt, error
+messages, temporary build directory and executable use the new name. The project
+remains Nueve; `nueve`, protocol paths and the historical `agent9` export label
+remain compatible. No backend, transport or executor behavior changed.
+
+Automated: `python3 -m unittest discover -s tests -v` — **148 tests passed**,
+15.169 seconds with host socket/FUSE access. The initial sandboxed attempt could
+not access required test facilities; it is not a passing run. `git diff --check`
+passed. No guest rebuild, live inference or rio appearance validation was
+performed for this naming change. Restarting `chat.rc` rebuilds Gerard from the
+updated served sources; an already-running client keeps its old labels.
+
+## Gerard Markdown response surface and working animation (2026-10-24)
+
+Implemented a focused native libdraw/libevent companion to the existing input
+console. The console preserves conversation/control behavior and the separate
+namespace-local window executor; the response surface displays the latest answer,
+styles the supported Markdown subset, scrolls and copies exact raw bytes to snarf.
+The existing 9P conversation protocol, policies, tools, mount/resource boundaries,
+backend history and bounded worker/cancellation behavior are unchanged.
+
+The parent retains bounded byte-exact `response.N` snapshots separately from
+`error.N` diagnostics and local `view.state`. A 450 ms event timer redraws only a
+fixed header (`Working.`, `Working..`, `Working...`), without console escape
+sequences or transcript edits. Rendering never edits the raw snapshot or host
+history. Known runtime/attribution sections receive separate amber shading. New
+read-only build assets have distinct QIDs; setup reuse checks the complete asset
+set so a stale server cannot supply an unbuildable new launcher.
+
+Automated: `python3 -m unittest discover -s tests -v` — **161 tests passed**, no
+skips. Twelve new tests in `tests/test_gerard.py` compile and exercise the actual
+portable guest C parser/state machine and actual surface writer with POSIX syscall
+shims. Coverage includes headings/lists/emphasis/code/links, UTF-8, malformed and
+unsupported syntax, HTML as inert text, whitespace/tabs/ASCII art, large raw
+retention, successive response snapshots, animation cycle/terminal cleanup,
+partial/stale state records, byte limits and snapshot failure reporting. Final
+parser review also regression-tested asterisk bullets next to emphasis, so inline
+formatting cannot consume list markers; that final edge-case fix was automated,
+not a separate native visual check. One new
+startup test checks that missing viewer assets prevent stale setup reuse.
+Existing 148 backend, transport, policy, file/web attribution, mount/FUSE, resource,
+window and capacity/cleanup tests continue passing. `git diff --check` passed.
+These tests use no credentials, paid inference or external search provider.
+
+Native and human visual evidence (separate from automated simulation):
+
+- The user copied installed `event(2)`, `graphics(2)`, and `window(2)` manuals
+  through the authorized workspace; 26457 bytes were independently read and
+  inspected. Upstream 9front drawing/event source and headers were also inspected.
+- An isolated temporary server on 5667 registered a deterministic delayed
+  `preview` backend and the installed local Qwen
+  `qwen3:4b-instruct-2507-q4_K_M`, with the existing verified workspace and rio
+  resource. The normal 5645 session was not replaced. The operator ran
+  `srv -n tcp!10.0.2.2!5667 gerard-preview /n/gerard-preview` followed by
+  `rc /n/gerard-preview/chat.rc tcp!10.0.2.2!5667` in a spare rio shell. Native
+  compilation succeeded, and the filesystem showed a connected executor.
+- After initially trying to type into the drawn surface, the user was directed
+  to the original console's `you>` prompt. A visible input-location hint was then
+  added. The user explicitly confirmed “got it, animation works.” The `preview`
+  fixture contains headings, paragraphs, lists, inline styles/code, a fenced cat,
+  links, UTF-8, literal HTML, and 99 additional scroll-test lines. This was fake
+  inference displayed by the actual native client, not a screenshot inferred from
+  a protocol acknowledgment.
+- The user rebuilt, submitted `preview`, reset, selected `/backend ollama`, and
+  asked to show `guacamole_recipe.txt` in a new window. When asked about readable
+  formatting, preserved cat spacing, scrolling and the recipe window, they
+  answered yes. They briefly reported that subsequent responses were absent,
+  then explicitly corrected that report: “never mind seems to work now.” No
+  display fault was reproduced or speculative fix/inference-delay diagnosis
+  asserted from that exchange.
+- Independent filesystem inspection showed native conversation 2 selected
+  `ollama`, latest request **3 done**, and rio operation sequence **1**, state
+  **done**, `confirmed: true`, `confirmation: guest_effect`, created window **8**,
+  `displayed_bytes: 697`, SHA-256
+  `d6eb8372240e18ce200884ed25319d7a5b9b3c3c6088d8ba898ccbbd750f15dc`.
+  That hash matches the recipe independently read via pinned GuestFiles. This is
+  the retained confirmation of the earlier display operation, **not** a claim
+  that request 3 performed another control write (its runtime tool list is empty).
+  The later completed turn and user correction support successive-response use.
+
+Limits of live evidence: Copy/snarf and raw-toggle shortcuts, error/timeout/
+cancellation/disconnection appearance, and normal close/fallback were not all
+separately human-confirmed. Their state/snapshot logic is covered automatically;
+visual equivalence to simulation is not claimed. No live Codex inference, Brave
+search, paid inference or new nested-rio check was performed. Code/ASCII spacing
+and long-response scrolling were human-reported; no pixel automation was used.
+The normal input console and original session were preserved. The isolated 5667
+server was left available for the test client; its `preview` provider is a
+host-only temporary diagnostic, not a committed production backend.
+
+Remaining scope: latest-response viewer plus console input, not the full Gerard
+workspace; fixed-font Markdown subset, no clickable lookup, arbitrary text
+selection in the drawn view, executable code blocks or interactive terminal.
+For ambiguous literal content use fences or raw view; multiline/preformatted text
+pans horizontally. Original response bytes remain available for native copying,
+saving and diagnostics. Cancellation abandons the result and never claims that
+backend work or previously delivered effects were stopped/rolled back.

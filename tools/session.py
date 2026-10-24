@@ -13,6 +13,7 @@ import time
 import urllib.request
 
 from agentfs.guestfiles import GuestFiles
+from agentfs.ninep import ASSETS
 from tools.p9client import Client
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -137,7 +138,8 @@ def ensure_setup(session):
         if read_agent(PORTS["setup"], "backends") != b"echo\n":
             raise RuntimeError("Port 5643 belongs to another service; refusing to replace it")
         try:
-            if read_agent(PORTS["setup"], "start.rc") == (ROOT / "guest/start.rc").read_bytes():
+            if all(read_agent(PORTS["setup"], name) == path.read_bytes()
+                   for name, path in ASSETS.items()):
                 print("Reusing the existing setup service.", flush=True)
                 return
         except RuntimeError:

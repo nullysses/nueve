@@ -255,7 +255,7 @@ startwindows(void)
 
 	fd = agentopen("windows", ORDWR);
 	if(fd < 0){
-		fprint(2, "agent9 rio executor unavailable: %r\n");
+		fprint(2, "Gerard rio executor unavailable: %r\n");
 		return; /* chat remains compatible with old/disabled servers */
 	}
 	pid = rfork(RFPROC|RFFDG|RFNAMEG|RFNOWAIT);
@@ -263,7 +263,7 @@ startwindows(void)
 		windowexecutor(fd);
 	close(fd);
 	if(pid < 0)
-		fprint(2, "agent9 cannot start rio executor: %r\n");
+		fprint(2, "Gerard cannot start rio executor: %r\n");
 	else
 		print("rio window executor started\n");
 }

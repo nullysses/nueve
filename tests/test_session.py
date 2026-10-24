@@ -25,13 +25,28 @@ class StartupTests(unittest.TestCase):
 
     def test_setup_reuses_matching_service_without_spawning_or_stopping(self):
         manager = Mock()
-        asset = ASSETS["start.rc"].read_bytes()
+        assets = [path.read_bytes() for path in ASSETS.values()]
         with patch.object(session, "reachable", return_value=True), \
-             patch.object(session, "read_agent", side_effect=[b"echo\n", asset]), \
+             patch.object(session, "read_agent", side_effect=[b"echo\n", *assets]), \
              patch.object(session.os, "kill") as kill:
             session.ensure_setup(manager)
         manager.start.assert_not_called()
         kill.assert_not_called()
+
+    def test_setup_missing_new_client_asset_is_not_reused(self):
+        def read(port, name):
+            if name == "backends":
+                return b"echo\n"
+            if name == "viewer.c":
+                raise RuntimeError("file does not exist")
+            return ASSETS[name].read_bytes()
+        with patch.object(session, "reachable", return_value=True), \
+             patch.object(session, "read_agent", side_effect=read), \
+             patch.object(session, "processes", return_value=iter([])), \
+             patch.object(session.os, "kill") as kill:
+            with self.assertRaisesRegex(RuntimeError, "Old setup service"):
+                session.ensure_setup(Mock())
+            kill.assert_not_called()
 
     def test_setup_will_not_replace_unrelated_or_unidentified_service(self):
         for names, args in ((b"codex\nollama\n", None), (b"echo\n", [])):
