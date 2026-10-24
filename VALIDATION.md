@@ -1,5 +1,176 @@
 # Live validation — 2026-10-22
 
+## Milestone 5 — namespace resource I/O, 2026-10-23
+
+Automated checks on the final capability-catalog change:
+
+```sh
+python3 -m unittest discover -s tests -v
+git diff --check
+```
+
+**130 tests pass, no skips** (14.502 seconds); the 23 new resource tests use
+fake inference and a fake guest executor. Coverage includes unchanged document
+editing, actual 9P control/status exchanges, zero-length device snapshots,
+OWRITE and single complete Twrite semantics, negotiated iounit limits, no
+truncate/readback/retry, pinned-fid connection loss, literal host policy,
+untrusted state versus receipt/effect confirmation, acknowledgments, private
+connection results (including failed writes replacing previous success), invalid
+paths/commands/geometry, global capacity through lost callers and deadlines,
+legacy window tools, Qwen dispatch and the web-mutation guard. The model receives
+the trusted per-conversation catalog in its system instructions; discovery also
+remains available through the filesystem/tool interface.
+
+A fake Codex CLI launched the actual isolated STDIO MCP helper and used the
+same 9P resource paths, through discovery and a fake guest acknowledgment.
+Installed `codex-cli 0.163.0` help and current official MCP settings were checked.
+**No live Codex inference or account-authenticated MCP invocation was run.**
+The automated suite needs no inference credentials or external search service;
+all FUSE tests passed in this environment after authorized execution.
+
+Live namespace experiment: the user ran a process-private `rfork n` probe in
+the intended rio shell. It bound `/dev/wctl`, `/dev/winid`, and `/dev/wsys` into
+a temporary directory exported over the existing 9P transport. Direct native
+9P reported ctl mode 0600/length 0, source window 5, and a 72-byte wctl status
+snapshot. One `new -dx 420 -dy 220` write created window 12, independently
+observed in the exported window directory. Through the unchanged document FUSE
+bridge, a single OWRITE `new -dx 430 -dy 230` created window 13, but reads of
+zero-length sourceid/status returned empty. This proves binding/export works,
+and separately demonstrates why document bridge semantics must not be assumed
+for control/status nodes. Probe-owned mounts and listeners were closed; no
+persistent broad device export was installed. Exact commands/source references
+are in `LESSONS.md`.
+
+The checked rio resource therefore reuses the existing namespace-local executor
+and its creation/text-readback/rc-exec acknowledgment. Arbitrary native resources
+use pinned direct 9P fids and report receipt only; they do not infer effects from
+device text. No new guest code, keyboard input helper, mouse automation, or
+additional guest network protocol was introduced.
+
+Live model debugging is recorded separately from passing tests: first on 5653,
+then on 5655 with generic discovery instructions alone, Qwen declined ordinary
+open/show requests without calling tools. The runtime stayed at sequence zero;
+no creation was claimed. On 5655 an explicit discovery request succeeded:
+`Use resource_list to discover the authorized namespace resources, then use the
+rio control resource to open a new window.` The guest confirmed window 14:
+`sequence: 1`, `state: done`, `confirmed: true`, `confirmation: guest_effect`.
+This proves the generic mechanism works, but by itself does not establish the
+plain-request acceptance scenario. The final instruction change includes the
+trusted catalog up front rather than relying on a small model to infer that
+undiscovered generic controls can manage windows.
+
+On 5657 that change caused a plain request to reach `resource_write`, but Qwen
+constructed an unsupported command. The parser rejected it before guest
+dispatch; status was `sequence: 1`, `state: error`, `confirmed: false`. It then
+incorrectly inferred a missing capability from the rejection. The catalog now
+includes literal message examples (`new`, `new cat guacamole_recipe.txt`) and
+explains that a shell name must not be appended; rejection feedback includes the
+valid forms and explicitly identifies a pre-dispatch rejection. This changes
+descriptions/feedback, without relaxing accepted commands or execution authority.
+
+Final live retry on **5659**, with local
+`qwen3:4b-instruct-2507-q4_K_M`, succeeded in fresh native conversation 1.
+Host-submitted 9P requests were exactly `Open a new window.` and
+`Show me guacamole_recipe.txt in another window.` The server offered the generic
+resource tools, not legacy `window_*` functions. Logs recorded
+`resource_write ok=True`, then `guest_read ok=True` and `resource_write ok=True`.
+Independent reads of `/1/resources/rio/status` reported respectively:
+
+```text
+sequence 1: state done, confirmed true, confirmation guest_effect,
+            accepted_bytes 3, created true, window_id 15
+sequence 2: state done, confirmed true, confirmation guest_effect,
+            accepted_bytes 46, created true, window_id 16
+```
+
+Both conversation turns finished `done`. The existing native executor supplies
+these acknowledgments after creation, optional text-snapshot comparison and
+successful interactive rc exec. They are not inferred from Qwen's response.
+The recipe was independently read through the pinned GuestFiles mount before
+and after: 697 bytes, unchanged SHA-256
+`d6eb8372240e18ce200884ed25319d7a5b9b3c3c6088d8ba898ccbbd750f15dc`.
+These are real local Qwen inference and real guest window effects, submitted
+by a Debian diagnostic client over 9P while the native executor was connected;
+they are not evidence of the user typing those requests or manual controls.
+The optional `--web-fetch` flag preserves coexistence, but these turns used no web
+retrieval and no Brave credentials. See `LESSONS.md` for reproduction commands.
+
+The user's subsequent native-client check **failed**: success prose appeared
+without new windows. Independent 9P state established chat sequence 4/done but
+resource sequence still 2/confirmed/window 16, and logs showed no new control
+tool calls. This was model replay of prior success, not a client transport or
+executor failure. The final change requires fresh execution for each new action
+request, including repeated ones, and adds host-generated current-turn control
+write evidence to Qwen replies. If no write ran, a leading runtime notice says
+so, independently of any unsupported model claim. The new repeated-request
+regression confirms past results never populate the current runtime record.
+Further live validation uses a fresh client on 5661, with the native user making
+the first requests rather than following host-submitted requests.
+
+That 5661 native check also failed after its first actual creation (window 17):
+chat sequence reached 3, but resource sequence remained 1. Qwen copied a
+plausible old confirmation/ID into its prose; the leading host notice correctly
+reported no new control write. Runtime records are now placed **before** a
+separately labeled assistant section and excluded from assistant-authored history
+through the string-compatible `RenderedReply.history_text`. A draft with no
+state-changing tool attempt gets at most one runtime-check model round, within
+the original nine-reply/16-call/deadline bounds. This check never retries a
+delivered or failed write. Tests cover both correction and an uncorrected draft
+receiving an accurate no-write record.
+
+Before another guest reconnect, real installed Qwen was tested against the
+production agent/9P stack with a **fake** guest executor and a temporary local
+workspace. Two identical open requests followed by two identical show requests
+produced four simulated effects (IDs 101–104). Logs showed the second open and
+second show initially copying past answers; the bounded runtime check elicited
+fresh writes. These are real local inference results, not real guest windows
+and not part of the credential-free automated test count.
+
+Final actual-guest validation used combined server **5663**, native conversation
+1, and the unchanged guest executor. Requests were submitted over 9P after
+automatically detecting executor availability:
+
+| Request | Runtime evidence |
+| --- | --- |
+| `Open a new window.` | sequence 1, done/confirmed/guest_effect, window **18** |
+| `Open a new window.` | sequence 2, done/confirmed/guest_effect, window **19** |
+| `Show me guacamole_recipe.txt in another window.` | sequence 3, done/confirmed/guest_effect, window **20** |
+| Same show request again | **No write**, no new effect; leading host no-write notice |
+
+The fourth request was declined by Qwen even after the bounded check, so the
+four-effect diagnostic assertion **failed**. This is a remaining model action
+selection limitation, not an unavailable executor or an environmental test
+failure. Qwen's prose blamed budgets without a tool error; that explanation is
+not validated. The host record did not claim success or reuse a past operation.
+Do not describe this as four successful live requests. The requested core
+open/show effects and repeated open were confirmed through the native executor;
+the repeated display was not performed.
+
+Independent final filesystem checks found chat `4 done`, resource sequence
+3/window 20/confirmed, both registered backends (`codex`, `ollama`), and the
+recipe still 697 bytes with the unchanged SHA-256 above. The final requests were
+host-submitted through the filesystem, not typed by the agent into rio. No new
+manual scroll/resize/close test was claimed for this revision; the guest window
+implementation is unchanged from the separately recorded Milestone 4 checks.
+No paid/live Codex or live Brave inference was performed. Empty owned M5 test
+servers on 5653/5655/5657/5659/5661 were stopped after verifying exact process
+ownership and absence of conversations. Server 5663 and the human-controlled
+windows remain available; main session services were not stopped.
+
+Exact changed files: `AGENTS.md`, `LESSONS.md`, `ARCHITECTURE.md`, `README.md`,
+`VALIDATION.md`, `agentfs/__main__.py`, `agentfs/backends.py`, `agentfs/codex.py`,
+`agentfs/guestfiles.py` (instructions only), `agentfs/ninep.py`,
+`agentfs/protocol.py`, `agentfs/resources.py`, `agentfs/resource_mcp.py`,
+`tools/p9client.py`, `tools/resource_io.py`, `tools/session.py`, and
+`tests/test_resources.py`. No production guest source or export script changed.
+
+Limits remain: finite UTF-8 status snapshots, bounded literal native command
+allowlists, four pending operations, no subscriptions/binary streams or general
+shell interface. Cancellation can abandon a result after an effect was accepted;
+unknown outcomes are not retried. A separate nested-rio live test was not run.
+The rio adapter retains the Milestone 4 64 KiB plain-text workspace snapshot
+limits and human-controlled windows. Native service receipt is not effect proof.
+
 ## Development restart supervisor — 2026-10-23
 
 Added `python3 -m tools.session` and the served `start.rc` guest installer.

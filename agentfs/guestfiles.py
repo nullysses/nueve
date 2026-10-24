@@ -91,7 +91,7 @@ class GuestFiles:
         self.assert_live()
 
     def instructions(self, codex=False):
-        tools = ("Only your native shell/file tools are available; there are no guest_* functions. "
+        tools = ("Use your native shell/file tools for workspace documents; there are no guest_* functions. "
                  "Use the host alias for file operations. Your sandbox is workspace-write on this "
                  "mount, excluding extra /tmp and TMPDIR write roots. The bridge supports read, "
                  "create, write, truncate, mkdir, and remove; directories must be empty for removal. "
@@ -108,7 +108,7 @@ class GuestFiles:
         return (f"You run on Debian, answering a user in a 9front rio window through 9P. "
                 f"The configured writable guest subtree is {self.guest_path}, exposed live over 9P "
                 f"at host path {self.root}. These are aliases for the SAME files, not copies. "
-                f"{tools} Do not access or change other guest paths. "
+                f"{tools} Do not use workspace document tools on other guest paths. "
                 "The mount is pinned; if it disappears or changes, operations fail and the "
                 "backend must be restarted after remounting. "
                 "Changes are immediate and not rolled back on error, timeout, or cancellation. "

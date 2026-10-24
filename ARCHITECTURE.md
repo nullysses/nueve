@@ -56,6 +56,14 @@ for the prototype and installation/testing; the new agent never reads rio text.
   stdout text. Read-only by default; workspace-write on the explicit guest mount.
 * `agentfs/guestfiles.py`: bounded descriptor-relative guest text operations and
   tool schemas shared with Ollama; host/guest mapping instructions for both models.
+* `agentfs/resources.py`: trusted resource definitions, per-conversation control/
+  status namespace, bounded operation lifecycle and the shared 9P resource client.
+  Its trusted catalog also enters backend instructions; tool discovery refreshes
+  availability without making model-generated declarations authoritative.
+* `tools/resource_io.py`: pinned native 9P control/status fids, one message write
+  and single-read snapshots without document semantics or FUSE assumptions.
+* `agentfs/resource_mcp.py`: invocation-local STDIO binding of that same client
+  for Codex; no separate guest protocol or resource semantics.
 * `agentfs/web.py`: optional host-side Brave search, public HTTP(S) retrieval,
   readable text extraction, source attribution, and curated web capabilities.
 * `agentfs/_web_worker.py`: one-operation subprocess, containing all DNS/TLS/HTTP
@@ -164,14 +172,15 @@ configuration; they neither invoke models nor certify backend/mount health.
 
 ## Native rio executor
 
-`--windows` configures `WindowTools` on Ollama and a shared `WindowBroker` on
-Agent. `tools.session` enables it for the combined service. Each conversation
+`--windows` still configures the legacy `WindowTools` on Ollama and a shared
+`WindowBroker` on Agent. `tools.session` now selects `--resources-rio` instead,
+reusing this executor through generic resource paths. Each conversation
 has its own channel; the native client opens `/<id>/windows` ORDWR exclusively,
 then forks `guest/windows.c` in the client's existing rio namespace. Inference
 and its blocking response read remain in the parent. No model sees an executable,
 mount target, shell argument, rio service path, or general command endpoint.
-Codex advertises window tools as unavailable; adding a second CLI-specific
-command protocol was deliberately avoided.
+The dedicated `window_*` functions remain Qwen-only; Codex reaches the same
+executor through the resource filesystem and its local MCP binding below.
 
 The 9P file uses an exclusive open fid as executor lease. Reads snapshot one
 request, supporting ordinary byte offsets; after an acknowledged operation the
@@ -215,6 +224,89 @@ the namespace binding. New windows outlive the chat client in independent groups
 After web use both window tools are blocked for that turn, alongside the existing
 guest mutation guard. File permissions, mount identity checks, web provenance,
 global inference reservations and Codex cleanup remain unchanged.
+
+## Namespace-native resource I/O
+
+Regular workspace documents remain under GuestFiles' seek/write/truncate/readback
+contract. Control messages and status snapshots are separate types, never routed
+through that document writer. Resources are host-configured, not registered by
+model declarations. Each conversation has `resources/catalog` and, for each named
+resource, a write-only `ctl`, read-only `status`, and read-only `result` file.
+Qwen's final reply includes host-maintained current-turn control-write results,
+or a leading no-write notice. Past assistant text/status never counts as current
+execution evidence, even for an identical repeated request. This evidence is
+separate from the model's prose and does not promote receipt-only device writes
+to confirmed effects.
+`RenderedReply` remains a string under `Backend.chat(messages)` but supplies
+assistant-only `history_text` so host evidence is not learned as an assistant
+reply to imitate. Resource-enabled Qwen drafts with no state-changing tool
+attempt get at most one bounded runtime-check round. This consumes the existing
+model-reply/deadline budget, never retries an attempted mutation, and does not
+guarantee model cooperation. An uncorrected draft retains a host no-write notice.
+These are real nodes in the existing 9P server, with stable separate qids, access
+modes, offset validation and message bounds. No guest client/protocol opcode was
+changed. Streaming and binary interfaces are explicitly unsupported.
+
+`resource_list/read/write` are model-neutral filesystem operations implemented
+by ResourceClient. Both Ollama's function dispatch and Codex's STDIO binding use
+that exact client, not independent implementations. A control call opens OWRITE,
+sends one Twrite, then reads its separate operation result on a private connection.
+The server snapshots each connection's most recent result, preventing a different
+writer from replacing the confirmation between write and read. Failed writes
+replace any previous successful per-connection result. External clients sharing
+a connection must serialize write/result pairs. Status observes current service
+state and the latest operation; it is not a streaming subscription.
+
+The rio resource is a checked wctl-style adapter with a closed grammar: `new`,
+optional bounded `-dx/-dy`, and a fixed `cat PATH` display form. No `-id`, arbitrary
+programs, operators, resizing or deletion are allowed. Its implementation reuses
+WindowTools and the existing native executor's new-attach, text readback and
+rc-exec confirmation. It is intentionally not unrestricted raw wctl passthrough.
+The `cat` spelling denotes verified snapshot display followed by interactive rc,
+not an instruction for the guest to execute model-supplied arguments.
+
+Other native services can be declared through a bounded host JSON manifest:
+explicit loopback 9P source, subtree, control/status nodes, literal allowed command
+messages and byte limits. No changes to model orchestration are needed. The
+manifest must be outside the model-writable workspace. Native source nodes are
+pinned as unopened 9P fids; operations clone those identities rather than re-walk
+pathnames after replacement. Control opens OWRITE and sends exactly one Twrite
+at offset zero, bounded by both msize/iounit and configuration. Short writes are
+not retried. Status opens separately and reads once, ignoring stat length and
+avoiding a potentially blocking EOF loop. Connection loss is latched; there is
+no automatic reconnection or ordinary Debian pathname fallback. The document
+FUSE bridge is unchanged.
+
+The pre-implementation guest experiment bound rio wctl, winid and wsys under a
+temporary exported directory. Direct 9P reads and window creation worked. The
+ordinary FUSE bridge accepted a small control write but returned empty ID/status
+data because the native files report zero length. Raw wctl also accepts broader
+commands than the intended model authority and its local status does not prove
+which new shell started. Those findings justify the checked rio adapter and
+dedicated native control/status transport. Exact evidence is in LESSONS.md.
+
+Results distinguish `receipt_only` (bytes accepted, effect not confirmed) from
+`guest_effect` (`confirmed: true` after native executor proof). Device-returned
+text cannot declare permissions or promote its own confirmation. Per-conversation
+resource records are distinct from model history and survive chat reset; external
+effects are not undone. Close disables access. No requests persist or replay
+across server restart. Four operations globally and one per resource/conversation
+are allowed; busy writes fail rather than queue. Caller flush/disconnection
+abandons its reply while accepted work retains capacity through completion.
+Backend cleanup drains accepted resource work before releasing its job slot.
+After web retrieval, generic writes are refused for that turn; reads/discovery
+remain available. Existing cancellation, pinned workspace and source-provenance
+boundaries are preserved.
+
+Codex receives only an invocation-local, host-owned MCP configuration, using
+isolated Python and an absolute trusted script. MCP/plugin tables are cleared
+before adding the three resource tools, so guest project declarations cannot
+change their executable/environment. No persistent user config is written.
+The proxy uses newline-delimited STDIO JSON-RPC, a 16-call budget and the turn
+deadline, then the same 9P paths. Existing CLI sandbox, one-shot message history,
+bounded stdout/stderr and descendant cleanup remain intact. No new network
+protocol/listener or model provider is introduced. Real Codex inference is a
+separate validation question from the fake-CLI end-to-end tests.
 
 ## Optional Qwen web evidence
 

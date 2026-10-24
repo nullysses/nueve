@@ -12,6 +12,7 @@ import time
 
 from .protocol import MAX_RESPONSE
 from .registry import guest_capabilities
+from .resources import current_resources, drain_resources
 
 MAX_STDOUT = MAX_RESPONSE - 1  # protocol adds a trailing newline
 MAX_STDERR = 65536
@@ -22,7 +23,7 @@ class Codex:
     backend_name = "codex"
 
     def __init__(self, workdir, executable="codex", model=None, timeout=120,
-                 max_stdout=MAX_STDOUT, max_stderr=MAX_STDERR, files=None):
+                 max_stdout=MAX_STDOUT, max_stderr=MAX_STDERR, files=None, resources=None):
         if not workdir or not Path(workdir).is_absolute() or not Path(workdir).is_dir():
             raise ValueError("Codex workdir must be an explicit existing absolute directory")
         if not math.isfinite(timeout) or timeout <= 0:
@@ -35,6 +36,7 @@ class Codex:
         if files and self.workdir != files.root:
             raise ValueError("Codex workdir must equal the configured guest root in writable mode")
         self.files = files
+        self.resources = resources
         self.executable, self.model, self.timeout = executable, model, timeout
         self.max_stdout, self.max_stderr = max_stdout, max_stderr
 
@@ -43,20 +45,30 @@ class Codex:
                   "stderr_bytes": self.max_stderr, "timeout_seconds": self.timeout}
         if self.files:
             limits.update(file_bytes=65536, directory_entries=128)
+        guest = guest_capabilities(self.files, native=True)
+        if self.resources:
+            guest["operations"] += list(self.resources.names)
+            limits.update(resource_calls=16)
         return {"kind": "codex", "model": self.model,
                 "windows": {"configured": False},
+                "resource_tools": self.resources.capabilities() if self.resources else {"configured": False},
                 "model_source": "configured" if self.model else "CLI default (not discovered)",
-                **guest_capabilities(self.files, native=True),
+                **guest,
                 "host_operations": ["native read-only tools"] if not self.files else ["native tools"],
                 "permissions": {"sandbox": "workspace-write" if self.files else "read-only",
                                 "host_read_isolation": False, "web_search": False,
                                 "extra_writable_roots": []}, "limits": limits}
 
     def chat(self, messages):
-        if self.files:
-            with self.files.pinned_root() as root_fd:
-                return self._chat(messages, root_fd)
-        return self._chat(messages)
+        try:
+            if self.files:
+                with self.files.pinned_root() as root_fd:
+                    return self._chat(messages, root_fd)
+            return self._chat(messages)
+        finally:
+            context = current_resources.get()
+            if self.resources and context is not None:
+                drain_resources(context)
 
     def _chat(self, messages, root_fd=None):
         # JSON preserves roles, order, Unicode, and multiline content without
@@ -65,7 +77,12 @@ class Codex:
                        f"You run on Debian in {self.workdir}, answering a 9front rio user through 9P. "
                        "Your native file tools are read-only. No guest subtree is configured; "
                        "do not claim you can inspect or edit the guest filesystem.")
-        prompt = (environment + "\nNo rio window-control tool is available to this Codex adapter; do not claim to open guest windows. "
+        environment += ("\n" + self.resources.instructions() +
+                        " Use the configured nueve MCP resource_* tools for namespace I/O; "
+                        "native document editing/redirection is not the control interface."
+                        if self.resources else
+                        "\nNo rio window-control tool is available to this Codex adapter; do not claim to open guest windows. ")
+        prompt = (environment +
                   "\nAnswer the latest user message in the following Nueve conversation. "
                   "Use earlier messages as conversation context. Return only your final "
                   "answer to the user.\nConversation (JSON):\n"
@@ -87,8 +104,28 @@ class Codex:
                      "-c", "sandbox_workspace_write.network_access=false"]
         if self.model:
             argv += ["--model", self.model]
-        argv.append("-")
         deadline = time.monotonic() + self.timeout
+        if self.resources:
+            context = current_resources.get()
+            if context is None or context[2] is None:
+                raise RuntimeError("Codex namespace resources require a running Nueve conversation")
+            scope, _, address = context
+            proxy = str(Path(__file__).with_name("resource_mcp.py"))
+            # Project files are guest-writable. Do not merge their server/env
+            # or plugin declarations into this host-owned resource connection.
+            argv += ["-c", "mcp_servers={}", "-c", "plugins={}"]
+            # Absolute trusted code + isolated Python: never import guest cwd
+            # modules or persist account/user MCP configuration.
+            values = {"command": sys.executable,
+                      "args": ["-I", proxy, "--host", address[0], "--port", str(address[1]),
+                               "--session", scope.sid, "--deadline", str(deadline)],
+                      "cwd": str(Path(__file__).resolve().parent.parent),
+                      "enabled_tools": list(self.resources.names), "required": True,
+                      "startup_timeout_sec": 5, "tool_timeout_sec": 8,
+                      "default_tools_approval_mode": "approve"}
+            for key, value in values.items():
+                argv += ["-c", f"mcp_servers.nueve.{key}=" + json.dumps(value)]
+        argv.append("-")
         runner_args = []
         if self.files:
             bubblewrap = shutil.which("bwrap")

@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 import struct
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -59,16 +60,24 @@ class Connection:
     def __init__(self, agent, reader, writer):
         self.agent, self.reader, self.writer = agent, reader, writer
         self.msize, self.fids, self.pending = MSIZE, {}, {}
+        self.resource_results = {}
 
     def children(self, path):
         if not path:
             return ["clone", "backends", *ASSETS, *map(str, self.agent.sessions)]
         if len(path) == 1 and path[0].isdigit():
-            self.agent.get(path[0])
-            return list(FILES)
+            s = self.agent.get(path[0])
+            return [*FILES, *(["resources"] if s.resources else [])]
+        if len(path) >= 2 and path[1] == "resources":
+            scope = self.agent.get(path[0]).resources
+            if scope:
+                return scope.children(path[2:])
         raise ValueError("not a directory")
 
     def isdir(self, path):
+        if len(path) >= 2 and path[1] == "resources":
+            scope = self.agent.get(path[0]).resources
+            return bool(scope and (len(path) == 2 or (len(path) == 3 and path[2] in scope.registry.resources)))
         return not path or (len(path) == 1 and path[0].isdigit())
 
     def qid(self, path):
@@ -80,6 +89,14 @@ class Connection:
             number = 2 + list(ASSETS).index(path[0])
         elif path == ("backends",):
             number = 8
+        elif len(path) >= 2 and path[1] == "resources":
+            scope = self.agent.get(path[0]).resources
+            number = (1 << 49) + int(path[0])*128
+            if len(path) >= 3:
+                number += (1 if path[2] == "catalog" else
+                           2 + sorted(scope.registry.resources).index(path[2])*4)
+            if len(path) == 4:
+                number += {"ctl": 1, "status": 2, "result": 3}[path[-1]]
         elif len(path) == 2 and path[-1] == "windows":
             number = (1 << 48) + int(path[0])
         else:
@@ -91,6 +108,8 @@ class Connection:
     def stat(self, path):
         directory = self.isdir(path)
         mode = DMDIR | 0o500 if directory else (0o600 if path[-1] in ("request", "ctl", "backend", "windows") else 0o400)
+        if len(path) >= 2 and path[1] == "resources" and not directory:
+            mode = 0o200 if path[-1] == "ctl" else 0o400
         body = pack("HI", 0, 0) + self.qid(path)
         body += pack("IIIQ", mode, 0, 0, 0)
         body += string(path[-1] if path else "/") + string("agent") * 3
@@ -106,6 +125,11 @@ class Connection:
             fid.session.windows.disconnect(fid)
         if fid.session is not None and fid.session.writer is fid:
             fid.session.writer = None
+
+    def remember_resource_result(self, path, result):
+        self.resource_results[path] = result
+        if len(self.resource_results) > 1024:
+            self.resource_results.pop(next(iter(self.resource_results)))
 
     async def send(self, kind, tag, body=b""):
         self.writer.write(pack("IBH", 7 + len(body), kind, tag) + body)
@@ -165,6 +189,7 @@ class Connection:
             for fid in self.fids.values():
                 self.release(fid)
             self.fids.clear()
+            self.resource_results.clear()
             self.msize = min(size, MSIZE)
             return pack("I", self.msize) + string("9P2000" if version.startswith("9P2000") else "unknown")
         if kind == 102:
@@ -226,20 +251,29 @@ class Connection:
             if (fid.mode is not None or mode & ~0x13 or mode & 3 == 3
                     or (mode & 16 and mode & 3 == 0)):
                 raise ValueError("invalid open mode")
-            writable = len(fid.path) == 2 and fid.path[-1] in ("request", "ctl", "backend", "windows")
+            resource = len(fid.path) >= 2 and fid.path[1] == "resources"
+            writable = ((len(fid.path) == 2 and fid.path[-1] in ("request", "ctl", "backend", "windows"))
+                        or (resource and len(fid.path) == 4 and fid.path[-1] == "ctl"))
+            if resource:
+                if writable:
+                    if mode not in (1, 17):
+                        raise ValueError("control resources require write-only access")
+                    mode = 1  # native control semantics: OTRUNC never truncates a document
+                elif mode != 0:
+                    raise ValueError("resource snapshots are read-only")
             if (mode & 3 != 0 or mode & 16) and not writable:
                 raise ValueError("permission denied")
             if fid.path == ("clone",):
                 s = self.agent.allocate()
                 fid.snapshot = f"{s.id}\n".encode()
-            elif len(fid.path) == 2:
+            elif fid.path and fid.path[0].isdigit():
                 s = self.agent.get(fid.path[0])
                 fid.session = s
-                if fid.path[-1] == "windows":
+                if len(fid.path) == 2 and fid.path[-1] == "windows":
                     if mode != 2 or s.windows is None:
                         raise ValueError("rio executor disabled or invalid mode (requires ORDWR)")
                     s.windows.claim(fid)
-                if fid.path[-1] == "request" and mode & 3 in (1, 2):
+                if len(fid.path) == 2 and fid.path[-1] == "request" and mode & 3 in (1, 2):
                     if s.state == "running" or s.writer is not None:
                         raise ValueError("request busy")
                     s.writer = fid
@@ -287,7 +321,12 @@ class Connection:
                 else:
                     s = self.agent.get(fid.path[0])
                     name = fid.path[-1]
-                    if name == "response":
+                    if len(fid.path) >= 2 and fid.path[1] == "resources":
+                        if fid.snapshot is None:
+                            own = self.resource_results.get(fid.path[:-1]) if fid.path[-1] == "result" else None
+                            fid.snapshot = await s.resources.read(fid.path[2:], own)
+                        data = fid.snapshot
+                    elif name == "response":
                         if fid.snapshot is None:
                             fid.snapshot = await self.agent.result(s)
                         data = fid.snapshot
@@ -320,7 +359,17 @@ class Connection:
             if fid.mode is None or fid.mode & 3 not in (1, 2):
                 raise ValueError("fid not open for writing")
             s = self.agent.get(fid.path[0])
-            if fid.path[-1] == "windows":
+            if len(fid.path) >= 2 and fid.path[1] == "resources":
+                try:
+                    if offset != 0:
+                        raise ValueError("control messages require one complete write at offset zero")
+                    result = await s.resources.write(fid.path[2:], data, time.monotonic()+5)
+                except ValueError as exc:
+                    self.remember_resource_result(fid.path[:-1],
+                        {"state": "error", "confirmed": False, "error": str(exc)[:512]})
+                    raise
+                self.remember_resource_result(fid.path[:-1], result)
+            elif fid.path[-1] == "windows":
                 if offset != 0 or not 1 <= len(data) <= 512:
                     raise ValueError("window acknowledgment must be one bounded write at offset zero")
                 s.windows.acknowledge(fid, data)
@@ -378,4 +427,8 @@ async def serve(agent, host="127.0.0.1", port=5640):
         finally:
             active.discard(connection)
 
-    return await asyncio.start_server(accept, host, port, limit=MSIZE)
+    server = await asyncio.start_server(accept, host, port, limit=MSIZE)
+    address = server.sockets[0].getsockname()
+    agent.resource_address = ("127.0.0.1" if address[0] == "0.0.0.0" else
+                              "::1" if address[0] == "::" else address[0], address[1])
+    return server

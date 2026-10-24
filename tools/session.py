@@ -202,7 +202,7 @@ def run(args):
             files.close()
         command = [sys.executable, "-m", "agentfs", "--backend", "codex", "--enable-backend", "ollama",
                    "--port", "5645", "--guest-root", str(session.mount), "--guest-path", "/usr/glenda/nueve",
-                   "--web-fetch", "--windows"]
+                   "--web-fetch", "--resources-rio"]
         if args.ollama_model:
             command += ["--ollama-model", args.ollama_model]
         session.start("agent", command)

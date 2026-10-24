@@ -475,3 +475,311 @@ source. The final full suite passed **107 tests**, and `git diff --check` passed
 Do not equate model-reported requested dimensions with measured rio geometry;
 rio can clamp them. No separate nested-rio live test was performed; that targeting
 is supported by the inherited service binding and the documented attach behavior.
+
+## Milestone 5: control messages are not documents
+
+### Prove the namespace and transport before changing model tools
+
+The working tree began clean at `77dd466`. Existing document I/O opens read/write,
+seeks, writes chunks, truncates, then reads back. That contract remains useful
+for workspace files and is wrong for command devices. The unchanged FUSE bridge
+also reopens writes ORDWR, chunks at 4096 bytes, and loops reads toward EOF.
+Those are code observations, not assumptions about every native service.
+
+An operator-only probe was placed temporarily in the verified workspace and run
+from the target rio shell after exiting chat. Its exact guest rc body was:
+
+```rc
+#!/bin/rc
+rfork n
+if(! test -e /dev/wctl){
+ echo 'Run this probe from the target rio shell.'
+ exit rio
+}
+probe=/tmp/nueve-resource-probe.$pid
+mkdir $probe
+for(name in ctl status sourceid)
+ echo -n > $probe/$name
+mkdir $probe/windows
+bind /dev/wctl $probe/ctl
+bind /dev/wctl $probe/status
+bind /dev/winid $probe/sourceid
+bind /dev/wsys $probe/windows
+echo 'Exporting the bound probe files over 9P; wait for the host checks.'
+for(port in 5651 5652){
+ <>[3]/net/tcp/clone {
+  netdir=/net/tcp/^`{cat /fd/3}
+  echo connect 10.0.2.2!$port >[1=3]
+  if(! ~ $status '')
+   exit $status
+  exportfs -r $probe <$netdir/data >$netdir/data
+ } &
+}
+wait
+echo 'Probe exports finished.'
+```
+
+`rfork n` isolates the experiment's bindings from the parent shell. On Debian,
+one temporary loopback listener accepted a direct `FileClient` connection on
+5651; the unchanged FUSE bridge listened on 5652:
+
+```sh
+mkdir -p /tmp/nueve-resource-probe
+python3 -m tools.guest_mount /tmp/nueve-resource-probe --listen-port 5652
+```
+
+The direct listener accepted a scoped guest-initiated socket and used:
+
+```python
+client = FileClient('', 0, '', sock=accepted_socket, timeout=5)
+fid = client.opened('sourceid', 0)
+print(client.read(fid, 0, 128))
+client.clunk(fid)
+fid = client.opened('status', 0)
+print(client.read(fid, 0, 128))  # ONE read; do not wait for EOF
+client.clunk(fid)
+before = set(client.entries('windows'))
+fid = client.opened('ctl', 1)  # OWRITE, not ORDWR/OTRUNC
+print(client.write(fid, b'new -dx 420 -dy 220', 0))
+client.clunk(fid)
+after = set(client.entries('windows'))
+```
+
+Actual observations, not simulated:
+
+- Bound `ctl` stat: mode 0600, length **0**, qpath 3. The connection and pinned
+  fid identify the object; qpath alone is not globally unique.
+- Source ID: `b'          5 '`. Source wctl returned **72 bytes** containing
+  rectangle `(129,62)-(882,669)`, `current`, `visible`.
+- Windows before: `1, 2, 3, 5, 10, 11`; after the single **19-byte** write,
+  ID **12** appeared. This demonstrates a real native creation in that rio.
+- Through FUSE, `sourceid.read_bytes()` returned **empty**, while direct 9P had
+  returned the padded ID. `os.open(ctl, os.O_WRONLY)` followed by one
+  `os.write(fd, b'new -dx 430 -dy 230')` returned 19, and ID **13** appeared.
+  The bridge's status stat length was 0; one `os.read(fd, 128)` also returned
+  **empty immediately**. This was not evidence that rio lacked status data.
+
+Thus file binding into an ordinary exported directory **does work here**. The
+native 9P operations preserve that namespace association. The document FUSE view
+is insufficient for status, and its mode/chunk behavior is inappropriate for a
+reusable control API. No hypothetical blocking second read was run: the installed
+bridge's zero-length behavior already demonstrated the concrete problem.
+
+The source wctl is local to window 5 for reads and ordinary local operations;
+`new` creates a sibling in that rio, while `-id` addresses other windows. Reading
+that local geometry is not proof of which new shell started, especially with
+concurrent creators. Raw wctl can also run arbitrary commands and affect existing
+windows. Therefore it is not exposed unrestricted to a model.
+
+Afterward `fusermount3 -u /tmp/nueve-resource-probe` stopped only the temporary
+bridge, both probe connections closed, and the fixed probe launcher was removed
+through a pinned workspace descriptor. The process-private bindings expired;
+ordinary `/tmp` placeholders may remain until guest reboot. Existing workspace
+exports and services were not restarted. Probe-created windows remain ordinary
+human-controlled rio windows, not a new persistent control service.
+
+### Reuse the working executor behind an ordinary control filesystem
+
+The host 9P server now provides `/<id>/resources/catalog` and per-resource
+`ctl`, `status`, and `result` nodes. Control is a single bounded message write,
+not a stored document. Both model bindings use ResourceClient and the same
+9P file operations. The rio adapter accepts only a wctl-style `new` subset and
+fixed `cat PATH` snapshot form, dispatching through the proven Milestone 4
+executor. It does not forward arbitrary commands or reimplement window management.
+`cat PATH` deliberately keeps the window interactive after displaying the verified
+snapshot; it is an adapter form, not a claim of unrestricted wctl compatibility.
+
+A separate read-only result file is necessary: a Twrite can acknowledge receipt
+without proving an effect, and reading the control file back is not meaningful.
+Each backend call uses a private connection for write/result correlation.
+Connection-local results cannot be overwritten by another connection's operation;
+failed writes replace older successful connection-local results. Shared external
+connections must serialize write/result pairs. The host status record labels
+`guest_effect`/`confirmed: true` versus `receipt_only`/`confirmed: false`.
+
+For another service, trusted host JSON declares a scoped loopback 9P export,
+control/status node paths, a bounded literal command allowlist, and byte limits.
+Native ResourceConnection pins unopened fids, clones them per access, opens
+OWRITE, and sends exactly one complete Twrite within the negotiated iounit. It
+never seeks, truncates, completes a short write with a second command, or reads
+control back. Status is one separately requested bounded read even when stat
+length is zero. Data length/possible truncation are explicit. Lost connections
+are latched rather than silently reconnecting onto a replacement object or an
+ordinary Debian pathname. The source's response text cannot declare permissions
+or promote its own confirmation. Manifests inside model-writable guest files
+are rejected; they are host configuration, not a model registration mechanism.
+
+The generic orchestration has no audio/network/window-specific dispatch cases.
+Adding another declared native service changes namespace/configuration and
+metadata, not the resource tool loop. It does not make the document workspace
+wider or expose the guest's whole `/dev` tree. The default session uses
+`--resources-rio`; `--windows` still offers the old functions when requested.
+
+### Codex is a binding, not another resource implementation
+
+The locally installed CLI reported **0.163.0**. `codex exec --help` and current
+[official Codex MCP configuration](https://developers.openai.com/codex/mcp/)
+were checked before selecting flags. The adapter uses invocation-local `-c`
+settings for an absolute isolated-Python STDIO server, with only the three generic
+resource tools. MCP/plugin tables are cleared before the owned configuration is
+added, preventing project declarations from supplying extra server/environment
+settings. User account configuration is not written. Sandbox, cwd, one-shot JSON
+history, deadline/output bounds and descendant reaping remain unchanged.
+
+The MCP helper is a small binding to ResourceClient, which performs the same
+control/result/status 9P operations as Qwen. It has no alternate guest semantics,
+HTTP listener, cloud provider, or shell endpoint. STDIO messages follow the
+[MCP transport specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports):
+UTF-8 JSON-RPC delimited by newlines, no diagnostic text on protocol stdout.
+A fake Codex executable launched the actual helper, discovered resources, wrote
+`new`, waited for a fake guest's effect acknowledgment, and returned the confirmed
+window ID. That is real subprocess/MCP/9P integration with fake inference, not a
+claim that paid/credentialed Codex inference was run.
+
+### First live model failure: capability denial before discovery
+
+The first resource-only Qwen server on 5653 reported a live available rio
+resource and offered no `window_*` functions. The natural-language open/show
+requests nevertheless returned denials. No resource tool calls occurred and
+runtime status stayed `sequence: 0, state: idle`: **no effect was claimed**.
+The system text still emphasized disabled legacy window functions. Removing that
+misleading negative statement and instructing discovery before capability denials
+fixes the mechanism description without bypassing runtime checks or adding a
+window-specific AI tool. A corrected server on 5655 was prepared for a fresh
+conversation; final automated/live results are recorded in `VALIDATION.md`.
+
+On 5655, generic discovery-first instructions alone still produced denials for
+plain open/show requests, without tool calls. An explicit request to use
+`resource_list` succeeded through `resource_write`: native acknowledgment
+confirmed window 14. The transport/executor was therefore working; the small
+model was not associating generic discovery with the requested operation.
+The final implementation includes the trusted per-conversation resource catalog
+in system instructions as well as exposing it through discovery. This is generic
+capability information from the registry, not a special window function or a
+model-authored authority declaration. Apply this lesson when replacing a
+specific function name with generic filesystem I/O: describe available resources
+up front, then require runtime results before claiming effects.
+
+The 5657 plain-request retry reached `resource_write` but produced an unsupported
+command: the runtime returned the fixed-display-form validation error, sequence
+1/error/confirmed=false, before any guest dispatch. Qwen incorrectly generalized
+that error into a missing capability. Merely listing a grammar such as
+`new [-dx WIDTH] [-dy HEIGHT]` was insufficient for this model. The catalog now
+includes literal examples and explicitly says `new` already opens an interactive
+shell, without appending a program name. Validation errors give the valid forms
+and distinguish rejection before dispatch from an unknown delivered outcome.
+The parser and guest authority were not broadened. No uncertain operation was
+automatically repeated. The recipe remained 697 bytes with its prior SHA-256.
+
+Final live retry (5659) used these commands:
+
+```sh
+python3 -m agentfs --backend ollama --enable-backend codex --port 5659 \
+  --guest-root /home/ulises/projects/9agent/.runtime/guest \
+  --guest-path /usr/glenda/nueve --resources-rio --web-fetch
+```
+
+```rc
+srv -n tcp!10.0.2.2!5659 nueve-m5d /n/nueve-m5d
+rc /n/nueve-m5d/chat.rc tcp!10.0.2.2!5659
+```
+
+With the native executor connected, the host diagnostic was:
+
+```python
+from tools.p9client import Client
+c = Client(port=5659, timeout=150)
+for prompt in ('Open a new window.',
+               'Show me guacamole_recipe.txt in another window.'):
+    print(c.ask('1', prompt))
+    print(c.get('1/resources/rio/status').decode())
+    print(c.get('1/status').decode())
+c.close()
+```
+
+Both plain requests succeeded through generic `resource_write`, with no
+`window_*` functions offered. Native acknowledgments reported windows 15 and
+16, respectively; both statuses were done/confirmed=true/guest_effect, with
+3 and 46 accepted command bytes. The second turn also used `guest_read`.
+GuestFiles independently read the recipe before/after (697 bytes, unchanged
+SHA-256 `d6eb8372240e18ce200884ed25319d7a5b9b3c3c6088d8ba898ccbbd750f15dc`).
+The guest executor's text comparison and close-on-exec acknowledgment establish
+the requested display and shell effect; assistant prose alone does not. Exact
+runtime sources are `RioResource.write`/`ResourceScope._perform` in
+`agentfs/resources.py`, `WindowTools.execute` in `agentfs/windows.py`, and
+the unchanged native worker in `guest/windows.c`. The catalog and examples are
+configuration data; adding another already-exposed native resource uses a host
+manifest rather than another model-specific orchestration branch.
+
+The following native-client check exposed a distinct failure: the user reported
+success prose but no windows. Host state showed chat sequence 4 while resource
+sequence remained 2/window 16; no new tool calls were logged. Prior successful
+assistant replies had become examples that Qwen could repeat without execution.
+Do not label host-submitted success as complete native-client validation.
+The final instructions explicitly require a fresh write on every new action
+request, including identical repeats. Qwen output also carries a host-generated
+current-turn record: actual control-write results, or a leading no-write notice.
+It does not infer fresh work from past confirmations or the latest shared status.
+A regression supplies an old successful turn followed by success prose without
+a tool call and verifies the runtime says no control write occurred. This lesson
+applies to state-changing tools in multi-turn conversations: operation evidence
+must be turn-local, even when a model emits plausible repeated confirmations.
+
+The first turn-local-record revision (5661) exposed another trap: Qwen could
+copy the host record itself from earlier assistant history. User requests
+advanced chat to sequence 3, but native resource state remained sequence 1 /
+window 17. The leading host no-write notice was accurate; copied IDs/records in
+assistant prose were not. Final rendering puts host evidence first, labels the
+assistant section, and uses `RenderedReply.history_text` in `agentfs/backends.py`
+and `Agent._complete` in `agentfs/protocol.py` to keep host evidence out of
+assistant history. A no-mutation draft receives at most one explicit runtime
+check within existing reply/deadline limits. Any attempted mutation disables
+this correction; a delivered/failed operation is never retried by it.
+
+Before asking for another reconnect, a host-only diagnostic used real installed
+Qwen and the production 9P service with the fake executor from
+`tests/test_resources.py:ResourceWireTests`. Two open and two show requests all
+produced simulated effects; IDs 101–104 were test acknowledgments, not guest
+windows. Model logs showed initial copied drafts on the repeats, followed by
+actual writes after the runtime check. The temporary diagnostic command was
+`python3 -u /tmp/nueve-m5-qwen-simulation.py`; its log was
+`/tmp/nueve-m5-qwen-simulation.log`. The reproducible credential-free regression
+counterparts are `test_repeated_request_cannot_reuse_past_confirmation_as_runtime_evidence`
+and `test_bounded_runtime_check_can_correct_a_no_tool_draft`; the whole suite
+finished **130 tests, no skips**. Tests do not require the temporary diagnostic.
+
+Final real-guest startup used the same host command above with `--port 5663`,
+and these guest commands (operator reconnect only):
+
+```rc
+srv -n tcp!10.0.2.2!5663 nueve-m5f /n/nueve-m5f
+rc /n/nueve-m5f/chat.rc tcp!10.0.2.2!5663
+```
+
+The host queried the filesystem for executor availability, then used
+`Client(port=5663).ask('1', prompt)` and separate status reads, as in the diagnostic
+above. Two identical open requests created **18** and **19**; the first recipe
+display created **20**, all done/confirmed/guest_effect. The extra repeated
+display was declined: no tool write, resource sequence stayed 3, host no-write
+notice. The four-effect assertion in `/tmp/nueve-m5-final-live.py` therefore
+failed on its fourth turn; this is remaining model variability, not four passing
+guest effects. Do not invent a capacity failure from Qwen's prose: no runtime
+tool error supported its budget explanation. The original recipe was separately
+verified unchanged. Full evidence is in `VALIDATION.md`.
+
+This also establishes when human confirmation is unnecessary: filesystem
+operation counters, matching native acknowledgments and snapshot readback can
+verify effects directly. Reconnecting a client after host code changes still
+requires its namespace-local launcher; do not turn that need into repeated
+requests for manual result inspection. Manual controls were verified in M4,
+not re-claimed for this revision. Earlier empty owned M5 test services were
+stopped; the final 5663 service and native windows were left available.
+
+Sources for the namespace decision: installed rio manuals examined in Milestone
+4, current upstream [bind(1)](https://github.com/9front/9front/blob/front/sys/man/1/bind),
+[exportfs(4)](https://github.com/9front/9front/blob/front/sys/man/4/exportfs),
+and [rio(4)](https://github.com/9front/9front/blob/front/sys/man/4/rio), plus the
+actual guest/FUSE experiment above. Moving upstream links are explanations, not
+proof of the installed kernel revision. Apply these lessons to explicitly scoped
+control/status services; streaming subscriptions, arbitrary commands and generic
+GUI frameworks remain outside this implementation.

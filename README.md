@@ -74,9 +74,159 @@ mount. Restart the supervisor and rerun `nueve` after repairing a lost export.
 In-memory chat histories are not restored. The host cannot type into an
 unexported rio window: the first guest bootstrap remains manual.
 
-## Native rio windows (Qwen)
+## Namespace resource I/O (Qwen and Codex)
 
-The session supervisor enables window tools for Qwen. For a standalone server,
+The session supervisor now enables `--resources-rio`. Both backends use the same
+authorized filesystem paths through generic `resource_list`, `resource_read`, and
+`resource_write` operations. No application-specific AI window function is needed.
+For a standalone combined server:
+
+```sh
+python3 -m agentfs --backend ollama --enable-backend codex --resources-rio \
+  --guest-root "$PWD/.runtime/guest" --guest-path /usr/glenda/nueve
+```
+
+Start the native rio client as usual. Ask `Open a new window.` or
+`Show me guacamole_recipe.txt in another window.` Resource discovery supplies the
+available paths, permissions, message formats and confirmation semantics. In this
+mode the old `window_*` functions are not offered unless `--windows` is also set.
+The unchanged guest executor runs in the client's inherited rio namespace.
+
+Each conversation adds these ordinary 9P paths:
+
+```text
+/<id>/resources/catalog          trusted resource descriptions, read-only JSON
+/<id>/resources/rio/ctl          write-only bounded command messages
+/<id>/resources/rio/status       availability and latest operation/state snapshot
+/<id>/resources/rio/result       result of this connection's last control write
+```
+
+Paths returned by discovery are absolute within the Nueve 9P filesystem; prepend
+the guest mount point (usually `/n/agent`) when using native guest programs.
+Tools also accept conversation-relative `resources/rio/ctl`. Paths outside the
+current conversation and unregistered nodes are rejected. Catalog and status
+come from the runtime, not model-generated capability declarations. The trusted
+catalog is also included in backend instructions so models can recognize
+available native operations before their first discovery call.
+
+The rio control adapter accepts a narrow native-wctl-style subset:
+
+```text
+new
+new -dx 500 -dy 350
+new -scroll cat guacamole_recipe.txt
+new cat '/usr/glenda/nueve/a recipe.txt'
+```
+
+Only new windows are permitted. `-id`, deletion, resizing, arbitrary commands,
+redirection and expansion are rejected by the server. Dimensions retain the
+Milestone 4 bounds. Literal single-quoted paths use rc's doubled-single-quote
+convention. The fixed `cat PATH` form displays a verified authorized text
+snapshot and starts interactive rc; it does **not** execute a model-supplied
+command. This is a filtered adapter, not unrestricted raw `/dev/wctl` passthrough.
+It reuses the working native creation/readback/exec acknowledgment from Milestone
+4. File scope, text limits and no-link checks remain unchanged.
+
+Controls are not documents. A write sends one complete UTF-8 message of at most
+512 bytes, with no seek, truncate, partial-write retry or control readback. Native
+OTRUNC opens on the synthetic control node are harmlessly ignored; explicit
+filesystem truncation operations are unsupported. The generic client opens it
+OWRITE. It reads the separate `result` file for the matching operation, without
+unnecessarily reading the underlying device's status. Each write/result pair
+uses a private connection, so another writer cannot replace its confirmation.
+External callers sharing a connection must serialize their write/result pairs;
+`result` is per connection, while `status` observes the latest shared state.
+
+`confirmed: true` with `confirmation: guest_effect` means the rio executor
+confirmed creation, optional displayed-text readback, and rc exec. A native
+device's ordinary Twrite may prove only receipt: `state: accepted`,
+`confirmed: false`, `confirmation: receipt_only`. A successful tool call is not
+automatically proof of an effect. Read service state separately when available;
+resource-returned text cannot grant permissions or promote itself to confirmation.
+Qwen replies include a host-generated record of the current turn's control
+writes, or a leading notice that no control write occurred. Old conversation
+confirmations are not reused as current evidence. The instructions require a
+fresh write for each new action request, including repeated requests; the model
+can still decline or misinterpret a request, so inspect the runtime record.
+Host evidence appears before a labeled assistant section and is kept out of
+assistant-authored history. A draft with no state-changing tool attempt receives
+at most one runtime-check model round, within the existing nine-reply deadline
+and tool budget. Delivered or failed writes are never automatically retried.
+This can add one inference round to read-only answers. It improves repeated
+action requests but does not guarantee model compliance: live repeated open
+worked, while an extra repeated display was declined with an accurate host
+no-write notice. See `VALIDATION.md` for the successful core open/show evidence.
+
+At most four resource operations may be pending server-wide, and one per resource
+per conversation. Busy calls are rejected, not queued. Abandoning a caller does
+not free capacity while its operation is still running. Existing inference job
+reservations remain held through resource cleanup. Cancellation abandons results;
+already accepted effects can still occur. Unknown outcomes must not be retried
+automatically. State is in memory, never replayed after restart. Reset retains
+resource bindings and external-operation state while clearing chat history;
+closing the conversation disables further resource access.
+After web retrieval, resource writes are blocked for that turn; discovery and
+status reads remain allowed. Regular workspace editing keeps its original
+read/write/truncate/readback semantics, separate from control nodes.
+
+Codex uses an invocation-local STDIO MCP binding of the **same 9P client** used
+by Qwen. Its explicit host configuration exposes only the three generic tools,
+clears project MCP/plugin declarations for that invocation, and preserves the
+existing sandbox, working directory, one-shot history, output/deadline bounds
+and descendant cleanup. No account configuration is saved and no extra network
+protocol/listener is added. The binding has a 16-resource-call budget. Current
+official Codex MCP settings and installed CLI 0.163.0 were checked; see
+`VALIDATION.md` for automated versus live coverage.
+
+### Exposing another native service
+
+Use `--resource-config /absolute/host/resources.json` to declare a separately
+scoped, already-running loopback 9P export. The file must be outside the
+model-writable guest workspace. An illustrative declaration is:
+
+```json
+{
+  "resources": [{
+    "name": "example",
+    "description": "A separately exported native service",
+    "host": "127.0.0.1",
+    "port": 1564,
+    "subtree": "resources/example",
+    "control": "ctl",
+    "status": "status",
+    "allowed_messages": ["enable", "disable"],
+    "max_write_bytes": 128,
+    "status_bytes": 256
+  }]
+}
+```
+
+The named export/subtree must already exist; this declaration does not create it.
+The registry pins unopened 9P fids for only the declared control/status nodes.
+Commands must exactly match the host's literal allowlist; this is not a regex,
+shell or arbitrary-file interface. Changing the exposed service and describing
+its allowed messages does not require changes to model orchestration. There are
+at most 16 resources, 128 literal messages per native resource, and a bounded
+catalog. Source connection loss is latched until restart, with no pathname-based
+reconnect or fallback to a Debian directory. Adding a service gives explicit
+new control authority; it does not enlarge the ordinary writable workspace.
+
+Native status uses one bounded read regardless of stat length, never an EOF loop;
+`limit` and `possibly_truncated` accompany its text. Streaming subscriptions and
+binary status are not implemented. Keep control exports separate from the
+document workspace. Raw rio access belongs behind `--resources-rio`'s checked
+adapter, rather than granting its full command language.
+
+The bind/export experiment established why direct 9P is used here: bound rio
+files worked, and both direct/FUSE writes created real windows, but the unchanged
+document FUSE bridge returned empty data for zero-length native status files.
+It also reopens writes read/write and chunks large writes. Its behavior remains
+unchanged for ordinary workspace files. Exact probe commands and observations
+are recorded in `LESSONS.md`.
+
+## Legacy native rio window tools (Qwen)
+
+The dedicated Milestone 4 tools remain available with `--windows`. For a standalone server,
 opt in on Debian, using the existing verified guest mount:
 
 ```sh
@@ -138,10 +288,9 @@ remain usable. Requests live only in memory and are not replayed after restart.
 
 After a web call, both window tools are refused for that turn, preserving source
 isolation and preventing retrieved text from causing UI operations. Use a separate
-explicit user turn. Codex retains its current sandbox and file tools but has **no
-window tool** in this milestone; its CLI contract does not supply function calls
-to Nueve. The 9P executor channel is backend-agnostic, available to future adapters
-without a second guest protocol. There are no resize/delete tools or persistent
+explicit user turn. These legacy `window_*` functions are Qwen-only; Codex can
+use the generic resource interface described above. Both routes share the same
+guest executor and confirmation mechanism. There are no resize/delete tools or persistent
 graphical workspace service.
 
 ## Start on Debian
@@ -613,6 +762,7 @@ memory and are lost on service restart.
 /<id>/backend           read selected name; write one registered name to select
 /<id>/capabilities      read-only JSON for the selected backend
 /<id>/windows           exclusive ORDWR executor lease; requests and acknowledgments
+/<id>/resources/        optional host-configured control/status namespace
 ```
 
 Example in rc, without the interactive client:
@@ -697,6 +847,11 @@ Window tests use fake executors over real local 9P sockets, checking exclusive
 leases, request/ack bounds, file snapshots, invalid paths and geometry, recovery,
 concurrent conversation isolation, web guards, and capacity through cancellation
 and deadlines. They do not replace live guest compilation or human rio checks.
+Resource tests add zero-length native status nodes, single-message OWRITE
+transport without document operations, literal host policies, connection loss,
+receipt/effect distinctions, private result correlation, generic Qwen dispatch,
+and fake-Codex integration through the real STDIO MCP helper and 9P client.
+Capacity remains reserved through abandoned callers and model deadlines.
 Web tests use mocked Brave responses and local HTTP fixtures without public
 networking, search credentials or paid inference. They cover pinned DNS/TLS,
 redirect restrictions, private destinations, formats, extraction/truncation,

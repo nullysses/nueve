@@ -9,7 +9,8 @@ class Client:
         self.sock = sock or socket.create_connection((host, port), timeout)
         self.sock.settimeout(timeout)
         self.tag, self.nextfid = 0, 1
-        self.rpc(100, pack("I", 65536) + string("9P2000"))
+        version = self.rpc(100, pack("I", 65536) + string("9P2000"))
+        self.msize = version.unpack("I")[0]
         self.rpc(104, pack("II", 0, 0xffffffff) + string("glenda") + string(""))
 
     def exact(self, count):

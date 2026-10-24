@@ -11,6 +11,7 @@ from .protocol import Agent
 from .guestfiles import GuestFiles, GuestMountError
 from .web import WebTools
 from .windows import WindowTools
+from .resources import ResourceRegistry, ResourceTools
 
 
 def discover_model():
@@ -38,6 +39,8 @@ async def main():
     p.add_argument("--timeout", type=float, default=120)
     p.add_argument("--web-fetch", action="store_true", help="enable bounded public web fetching for Ollama")
     p.add_argument("--windows", action="store_true", help="enable native-client rio window tools for Ollama")
+    p.add_argument("--resources-rio", action="store_true", help="expose filtered rio control/status resources to both backends")
+    p.add_argument("--resource-config", help="trusted host JSON file declaring additional bounded native 9P resources")
     p.add_argument("--web-search", choices=("brave",),
                    help="enable Brave search and fetching for Ollama; requires AGENT9_BRAVE_API_KEY")
     p.add_argument("--guest-root", default=os.getenv("AGENT9_GUEST_ROOT"),
@@ -58,8 +61,11 @@ async def main():
             files.verify_mount()
         except (OSError, ValueError, GuestMountError) as exc:
             p.error(str(exc))
+    resources = None
     try:
         backends = {}
+        if args.resources_rio or args.resource_config:
+            resources = ResourceRegistry.configure(args.resources_rio, files, args.resource_config)
         if (args.web_fetch or args.web_search or args.windows) and "ollama" not in [args.backend, *args.enable_backend]:
             p.error("web/window tools require a registered Ollama backend")
         web = WebTools(args.web_search, os.getenv("AGENT9_BRAVE_API_KEY")) if args.web_fetch or args.web_search else None
@@ -70,15 +76,16 @@ async def main():
             if name == "codex":
                 backends[name] = Codex(args.codex_workdir or (files.root if files else None),
                                        args.codex_cli, args.codex_model or model,
-                                       args.timeout, files=files)
+                                       args.timeout, files=files, resources=ResourceTools() if resources else None)
             elif name == "echo":
                 backends[name] = Echo()
             else:
                 backends[name] = Ollama(args.ollama_model or model or discover_model(),
                                         args.ollama_url, args.timeout, files=files, web=web,
-                                        windows=WindowTools(files) if args.windows else None)
+                                        windows=WindowTools(files) if args.windows else None,
+                                        resources=ResourceTools() if resources else None)
         agent = Agent(timeout=args.timeout, backends=backends, default_backend=args.backend,
-                      enable_windows=args.windows)
+                      enable_windows=args.windows or args.resources_rio, resources=resources)
         server = await serve(agent, args.host, args.port)
         logging.warning("agent9 listening on %s:%s default=%s backends=%s",
                         args.host, args.port, args.backend, ",".join(backends))
@@ -87,6 +94,8 @@ async def main():
     except (ValueError, OSError) as exc:
         p.error(str(exc))
     finally:
+        if resources:
+            resources.close()
         if files:
             files.close()
 

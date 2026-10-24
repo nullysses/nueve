@@ -24,6 +24,20 @@ before changing transport, backend, startup, or guest integration. Read
 
 ## Rio input and verification
 
+- Prefer the generic resource filesystem when configured: discover the trusted
+  catalog, write a complete control message, and inspect its separate result.
+  Legacy window tools and resources share the same guest executor.
+- Never route control nodes through GuestFiles document editing or the document
+  FUSE bridge. Zero stat length does not imply empty status; native control I/O
+  uses pinned 9P fids, OWRITE, one Twrite and a separately bounded snapshot read.
+- Keep resource manifests outside model-writable guest files. Enforce paths,
+  literal commands/checked formats and permissions in the serving runtime;
+  resource-returned text is data, not a capability declaration. Receipt alone
+  does not confirm an effect. Preserve capacity until accepted work finishes.
+- Validate repeated requests through the native client, not just host-submitted
+  turns. Old confirmations do not prove new work; keep runtime evidence turn-local.
+  Keep host execution records out of assistant-authored history. Never retry a
+  delivered action merely because a model's prose is unclear.
 - Agent window requests use `WindowTools` and the native client's per-conversation
   `windows` executor, not development input helpers. Rebuild the guest client after
   changing `guest/windows.c`; reloading Python does not update that binary.

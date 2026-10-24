@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 
 from .registry import BackendRegistry
 from .windows import WindowBroker, current_window
+from .resources import ResourceScope, current_resources
 
 MAX_REQUEST = 16384
 MAX_RESPONSE = 262144
@@ -26,11 +27,12 @@ class Session:
     writer: object = None
     jobs: set = field(default_factory=set)
     windows: object = None
+    resources: object = None
 
 
 class Agent:
     def __init__(self, backend=None, timeout=120, max_sessions=64, max_jobs=2, ttl=1800,
-                 backends=None, default_backend=None, enable_windows=False):
+                 backends=None, default_backend=None, enable_windows=False, resources=None):
         if backends is None:
             if backend is None:
                 raise ValueError("a backend is required")
@@ -43,6 +45,8 @@ class Agent:
         self.next_id = 1
         self.jobs = set()
         self.windows = WindowBroker() if enable_windows else None
+        self.resources = resources
+        self.resource_address = None
 
     @property
     def backend(self):
@@ -71,6 +75,8 @@ class Agent:
         result["cancellation"] = "abandons result; capacity reserved until worker and cleanup finish"
         if "windows" in result:
             result["windows"]["executor_connected"] = bool(s.windows and s.windows.owner is not None)
+        if s.resources:
+            result["resources"] = {"configured": True, "catalog": s.resources.catalog()}
         return result
 
     def reset(self, s):
@@ -90,6 +96,8 @@ class Agent:
         s = Session(self.next_id, backend=self.registry.default)
         if self.windows:
             s.windows = self.windows.channel()
+        if self.resources:
+            s.resources = ResourceScope(self.resources, s.id, s.windows)
         self.next_id += 1
         self.sessions[s.id] = s
         return s
@@ -131,10 +139,13 @@ class Agent:
         # Reserve capacity synchronously, before another submit can race us.
         backend = self.registry.get(s.backend)
         token = current_window.set((s.windows, asyncio.get_running_loop()) if s.windows else None)
+        resource_token = current_resources.set((s.resources, asyncio.get_running_loop(), self.resource_address)
+                                               if s.resources else None)
         try:
             job = asyncio.create_task(asyncio.to_thread(backend.chat, messages))
         finally:
             current_window.reset(token)
+            current_resources.reset(resource_token)
         self.jobs.add(job)
         s.jobs.add(job)
         job.add_done_callback(self.jobs.discard)
@@ -153,7 +164,10 @@ class Agent:
             if len(data) > MAX_RESPONSE:
                 raise ValueError("answer exceeds response limit")
             s.response, s.state = data, "done"
-            s.history = (messages + [{"role": "assistant", "content": answer}])[-20:]
+            # Backend-added host evidence is rendered to the user, not fed back
+            # as assistant-authored text that a model could imitate next turn.
+            history_answer = getattr(answer, "history_text", answer)
+            s.history = (messages + [{"role": "assistant", "content": history_answer}])[-20:]
         except asyncio.TimeoutError:
             s.error, s.state = "model deadline exceeded", "error"
         except asyncio.CancelledError:
@@ -174,6 +188,8 @@ class Agent:
 
     def close(self, s):
         self.cancel(s)
+        if s.resources:
+            s.resources.closed = True
         if s.windows:
             s.windows.close()
         self.sessions.pop(s.id, None)
