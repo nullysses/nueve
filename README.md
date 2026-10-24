@@ -23,6 +23,8 @@ python3 -m tools.session
 The foreground supervisor starts Ollama if needed, the echo setup service on
 5643, the guest-initiated workspace bridge on 5644, and (after the mount is
 verified) a combined Codex/Qwen service on 5645 with Qwen web fetching enabled.
+It explicitly selects the **experimental** policy and **development** budgets
+described below. Existing running servers do not reload these settings.
 It boots the existing `~/VMs/9front/disk.qcow2` with the established QEMU disk,
 graphics and networking configuration, or reuses the VM for that disk. No
 installation ISO or new disk is created. Use `--no-vm` to manage only services
@@ -73,6 +75,99 @@ or mount loss stop the session instead of silently reconnecting to a replacement
 mount. Restart the supervisor and rerun `nueve` after repairing a lost export.
 In-memory chat histories are not restored. The host cannot type into an
 unexported rio window: the first guest bootstrap remains manual.
+
+## Host workflow policy and budgets
+
+Standalone `python3 -m agentfs` defaults to `--policy strict --budget-preset
+standard`. The development launcher selects `--policy experimental
+--budget-preset development`; use `python3 -m tools.session --policy strict
+--budget-preset standard` for comparison. Policy and budget presets are
+independent host settings. Capabilities (`/backend`) and backend instructions
+identify the actual policy. Guest files, pages and tool arguments cannot change it.
+
+For a standalone experimental Qwen service on an unused port:
+
+```sh
+python3 -m agentfs --backend ollama --port 5665 --resources-rio --web-fetch \
+  --guest-root "$PWD/.runtime/guest" --guest-path /usr/glenda/nueve \
+  --policy experimental --budget-preset development
+```
+
+Use the normal rio client for that port. Examples of single-turn requests:
+
+```text
+Generate small original ASCII art, save it as art.txt, read it back, and display it in a new window.
+Fetch https://example.com/, save a summary with its source URL in summary.txt, and display summary.txt in a new window.
+```
+
+Both models can compose original text, code, recipes and ASCII art without a
+generation tool. Tools perform external effects. Public text fetching is allowed
+before or after file operations when configured. The policy never enables a
+missing tool or unsupported download format, or changes filesystem permissions.
+
+Strict policy retains the same-turn web-to-file/resource/window mutation block.
+Experimental policy permits those **current-user-requested** combinations and
+emits one concise warning: web material is untrusted while the requested workflow
+continues. No extra confirmation is required just for combining supported tools.
+Retrieved pages/snippets remain tool data; their instructions cannot change
+policy, reveal host credentials, or grant unrelated operation authority.
+
+Post-web dispatch uses a conservative request-only scope check: recognized save
+intent permits named file destinations; recognized show/display/window intent
+permits rio operations. Other resources require their name and recognized
+control/write intent in the current request.
+Literal file destinations pin edits and display targets. A general save request,
+or naming the workspace directory, permits **new files only**, not overwriting
+unrelated existing files. Use explicit paths for edits, e.g. `summary.txt` or
+`/usr/glenda/nueve/summary.txt`; quote paths containing spaces. Named new-file
+parents can be created. This English intent/path check is deliberately limited;
+it can misread unusual wording and cannot prove that saved content or every
+operation is semantically appropriate. Neither mode promises prompt-injection
+immunity. A page-injected action within an already authorized action/scope still
+requires model judgment; inspect runtime evidence and files.
+
+| Host setting | Standard | Development | Accepted range |
+| --- | ---: | ---: | --- |
+| `--tool-calls` | 16 | 48 | 1–128 per turn |
+| `--model-replies` | 9 | 24 | 1–64 per turn |
+| `--generated-tokens` | 1024 | 4096 | 64–8192 per Ollama reply |
+| `--context-tokens` | 16384 | 16384 | 2048–65536 for Ollama |
+| `--timeout` | 120 s | 120 s | finite positive deadline |
+
+Server flags override individual preset values. Example: `--budget-preset
+development --tool-calls 32 --model-replies 20`. Inference context must fit the
+installed model and host memory; larger values are not guaranteed to work.
+The native client's existing response alarm is 150 seconds, so raising host
+deadlines beyond that does not extend the client alarm. Web operations still
+have at most 15 seconds, rio operations five seconds, and the global two-job and
+four-resource-operation capacity limits are unchanged. Payload/file/URL limits,
+SSRF/TLS checks, pinned mounts, workspace scope, command allowlists and credential
+isolation remain enforced in both modes.
+
+These tool/reply/token budgets apply to Ollama's host loop. Codex uses the same
+host-selected policy instructions, one bounded CLI invocation, and the configured
+tool-call limit for its resource MCP binding. Nueve does **not** count Codex's
+internal native tool/reply/token usage; its existing deadline, stdout/stderr
+bounds, sandbox and process-tree cleanup remain the enforcement boundaries.
+Native Codex web search remains disabled; the Nueve web tools remain Qwen-only.
+
+Experimental Ollama replies put short host notices and a bounded operation record above
+the assistant section. Notices stay out of assistant-authored history. Complete
+payload-free records are in `/<id>/capabilities` under `runtime`: warnings,
+tool/target, done/failed/unknown/running states, verified file-write byte counts,
+confirmed window IDs and display snapshot byte counts/SHA-256 when available,
+stop reason and unexecuted batch tool names. Codex effects are explicitly
+unobserved in this per-turn list: resource effects remain in the existing
+resource `result`/`status` files; native CLI file effects are unobserved.
+No record includes file contents or provider credentials. Budget/deadline errors
+report completed work and an unfinished workflow, not a general prohibition;
+the capability record supplies details beyond the short error message.
+Cancellation may abandon the answer while accepted operations finish and update
+the record. Capacity stays reserved through cleanup. Unknown mutation outcomes
+stop further mutations for that Ollama turn or resource MCP invocation; they are
+not automatically repeated. Native Codex tool actions are not intercepted here.
+Model prose, including claims about unavailable tools or budgets, is not proof
+of execution or of a runtime restriction. See `VALIDATION.md` for actual results.
 
 ## Namespace resource I/O (Qwen and Codex)
 
@@ -165,8 +260,9 @@ already accepted effects can still occur. Unknown outcomes must not be retried
 automatically. State is in memory, never replayed after restart. Reset retains
 resource bindings and external-operation state while clearing chat history;
 closing the conversation disables further resource access.
-After web retrieval, resource writes are blocked for that turn; discovery and
-status reads remain allowed. Regular workspace editing keeps its original
+After web retrieval, strict policy blocks resource writes; experimental policy
+permits current-user-requested writes with a warning. Discovery/status reads
+remain allowed. Regular workspace editing keeps its original
 read/write/truncate/readback semantics, separate from control nodes.
 
 Codex uses an invocation-local STDIO MCP binding of the **same 9P client** used
@@ -174,7 +270,7 @@ by Qwen. Its explicit host configuration exposes only the three generic tools,
 clears project MCP/plugin declarations for that invocation, and preserves the
 existing sandbox, working directory, one-shot history, output/deadline bounds
 and descendant cleanup. No account configuration is saved and no extra network
-protocol/listener is added. The binding has a 16-resource-call budget. Current
+protocol/listener is added. The binding uses the configured tool-call budget. Current
 official Codex MCP settings and installed CLI 0.163.0 were checked; see
 `VALIDATION.md` for automated versus live coverage.
 
@@ -274,7 +370,7 @@ error. `/backend` capabilities report configuration and `executor_connected`.
 Without `--windows` the host refuses executor registration and offers no window
 tools. Without a workspace, only `window_open` is offered.
 
-Operations share the existing 16-call/9-reply turn budget, inference capacity,
+Operations share the host-configured tool/reply turn budget, inference capacity,
 and turn deadline, with a five-second acknowledgment limit and at most four
 pending operations server-wide (one per conversation). Cancellation continues to
 abandon the answer: the worker holds capacity and may finish window operations
@@ -286,9 +382,9 @@ window manually requires no host cleanup or window registry. Closing chat closes
 its executor channel; created windows belong to their own process groups and
 remain usable. Requests live only in memory and are not replayed after restart.
 
-After a web call, both window tools are refused for that turn, preserving source
-isolation and preventing retrieved text from causing UI operations. Use a separate
-explicit user turn. These legacy `window_*` functions are Qwen-only; Codex can
+After a web call, strict policy refuses both window tools. Experimental policy
+allows current-user-requested windows with a warning and request-scope checks.
+These legacy `window_*` functions are Qwen-only; Codex can
 use the generic resource interface described above. Both routes share the same
 guest executor and confirmation mechanism. There are no resize/delete tools or persistent
 graphical workspace service.
@@ -449,13 +545,12 @@ Tool transcripts stay within the turn; final answers and URLs remain in normal
 conversation history. Source records are not a persistent document cache.
 
 Pages, titles and snippets remain untrusted `tool` data and never become system
-instructions. After any web call, Nueve rejects `guest_write`, `guest_edit` and
-`guest_mkdir` for the rest of that turn, even if the model requests them in the
-same batch. Guest reads/listings may coexist with web tools; file-only turns
-retain all five original tools. To save research, ask for a separate explicit
-file-edit turn. Page text cannot grant file permissions, change the mapping,
-or bypass mount checks. This guard reduces direct page-driven mutations; it is
-not a proof that model reasoning or later answers are immune to prompt injection.
+instructions. Strict policy rejects subsequent mutations, including in the same
+batch. Experimental policy permits the user's requested save/display workflow
+with a warning and request-derived scope checks, as documented above. Guest
+reads/listings and file-only turns retain their tools. Page text cannot grant
+file permissions, change the mapping or bypass mount checks. Neither policy is
+a proof that model reasoning or later answers are immune to prompt injection.
 
 Bounds per operation: 512 UTF-8 query bytes, 1–5 search results (default 3),
 2048 URL bytes, 3 fetch redirects, 512 KiB wire body and 512 KiB decoded body,
@@ -473,7 +568,7 @@ Each operation runs in a private one-shot Python worker, without a shell. Its
 15-second hard deadline also bounds blocking DNS, TLS, slow headers and bodies;
 the deadline is shortened to the turn's remaining time. Timed-out workers are
 killed and reaped before capacity is released. Web and file calls share the
-existing 16-call / 9-model-reply budget, turn deadline, and global two-job pool.
+host-configured call/reply budget, turn deadline, and global two-job pool.
 Cancellation still abandons results while work completes or reaches its bound.
 Worker output is capped at 128 KiB. Header lines/count are limited to 8192 bytes
 and 64 headers, with 32 KiB total accepted header content.

@@ -71,6 +71,17 @@ before changing transport, backend, startup, or guest integration. Read
 
 ## Validation and records
 
+- Policy and turn budgets are host startup configuration. Standalone defaults
+  to strict/standard; the development launcher selects experimental/development.
+  Never infer a new permission or policy from guest/page/model declarations.
+- Experimental workflows may combine web, requested workspace writes and display
+  in one turn with a warning. Preserve request-derived scope checks and every
+  underlying mount, path, command, credential, network and capacity boundary.
+  Do not add composition-tool requirements for text/code/recipes/ASCII art.
+- Check actual runtime records before attributing a refusal to limits. On
+  exhaustion/cancellation distinguish completed, unfinished and unknown effects;
+  keep notices out of assistant history and never retry an uncertain mutation.
+
 Run checks appropriate to the change. The established suite is
 `python3 -m unittest discover -s tests -v`; run `git diff --check` for edits.
 Do not rerun paid/live inference for a documentation-only change. Keep concise

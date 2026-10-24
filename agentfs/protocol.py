@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from .registry import BackendRegistry
 from .windows import WindowBroker, current_window
 from .resources import ResourceScope, current_resources
+from .policy import TurnReport, current_report
 
 MAX_REQUEST = 16384
 MAX_RESPONSE = 262144
@@ -28,6 +29,7 @@ class Session:
     jobs: set = field(default_factory=set)
     windows: object = None
     resources: object = None
+    runtime: object = None
 
 
 class Agent:
@@ -77,12 +79,15 @@ class Agent:
             result["windows"]["executor_connected"] = bool(s.windows and s.windows.owner is not None)
         if s.resources:
             result["resources"] = {"configured": True, "catalog": s.resources.catalog()}
+        if s.runtime:
+            result['runtime'] = s.runtime.public()
         return result
 
     def reset(self, s):
         if s.state == "running" or s.writer is not None:
             raise ValueError("request busy")
         s.history.clear()
+        s.runtime = None
         s.request.clear()
         s.state, s.response, s.error = "idle", b"", ""
 
@@ -138,6 +143,9 @@ class Agent:
         messages = s.history + [{"role": "user", "content": prompt}]
         # Reserve capacity synchronously, before another submit can race us.
         backend = self.registry.get(s.backend)
+        native = getattr(backend, 'backend_name', None) == 'codex'
+        s.runtime = TurnReport(getattr(getattr(backend, 'policy', None), 'mode', 'strict'), native=native)
+        report_token = current_report.set(s.runtime)
         token = current_window.set((s.windows, asyncio.get_running_loop()) if s.windows else None)
         resource_token = current_resources.set((s.resources, asyncio.get_running_loop(), self.resource_address)
                                                if s.resources else None)
@@ -146,6 +154,7 @@ class Agent:
         finally:
             current_window.reset(token)
             current_resources.reset(resource_token)
+            current_report.reset(report_token)
         self.jobs.add(job)
         s.jobs.add(job)
         job.add_done_callback(self.jobs.discard)
@@ -169,11 +178,15 @@ class Agent:
             history_answer = getattr(answer, "history_text", answer)
             s.history = (messages + [{"role": "assistant", "content": history_answer}])[-20:]
         except asyncio.TimeoutError:
-            s.error, s.state = "model deadline exceeded", "error"
+            s.runtime.stop('model deadline exceeded; worker cleanup may still be running')
+            s.error, s.state = ("model deadline exceeded" + (s.runtime.summary() if s.runtime.mode == 'experimental' else ''))[:512], "error"
         except asyncio.CancelledError:
             return  # cancel() settles completion even if this task never started
         except Exception as exc:
-            s.error, s.state = str(exc)[:512], "error"
+            detail = str(exc)
+            if '; completed ' not in detail:
+                detail += s.runtime.summary()
+            s.error, s.state = detail[:512], "error"
         finally:
             if s.sequence == sequence:
                 if not s.completion.done():
@@ -182,7 +195,9 @@ class Agent:
 
     def cancel(self, s):
         if s.state == "running":
-            s.error, s.state = "request cancelled", "error"
+            if s.runtime:
+                s.runtime.stop('request cancelled; worker may still complete accepted operations')
+            s.error, s.state = ("request cancelled" + (s.runtime.summary() if s.runtime and s.runtime.mode == 'experimental' else ''))[:512], "error"
             s.completion.set_result((s.error, b""))
             s.task.cancel()
 

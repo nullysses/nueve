@@ -13,6 +13,7 @@ import time
 from .protocol import MAX_RESPONSE
 from .registry import guest_capabilities
 from .resources import current_resources, drain_resources
+from .policy import Policy, Budgets
 
 MAX_STDOUT = MAX_RESPONSE - 1  # protocol adds a trailing newline
 MAX_STDERR = 65536
@@ -23,7 +24,7 @@ class Codex:
     backend_name = "codex"
 
     def __init__(self, workdir, executable="codex", model=None, timeout=120,
-                 max_stdout=MAX_STDOUT, max_stderr=MAX_STDERR, files=None, resources=None):
+                 max_stdout=MAX_STDOUT, max_stderr=MAX_STDERR, files=None, resources=None, policy=None, budgets=None):
         if not workdir or not Path(workdir).is_absolute() or not Path(workdir).is_dir():
             raise ValueError("Codex workdir must be an explicit existing absolute directory")
         if not math.isfinite(timeout) or timeout <= 0:
@@ -37,6 +38,7 @@ class Codex:
             raise ValueError("Codex workdir must equal the configured guest root in writable mode")
         self.files = files
         self.resources = resources
+        self.policy, self.budgets = policy or Policy(), budgets or Budgets()
         self.executable, self.model, self.timeout = executable, model, timeout
         self.max_stdout, self.max_stderr = max_stdout, max_stderr
 
@@ -48,8 +50,9 @@ class Codex:
         guest = guest_capabilities(self.files, native=True)
         if self.resources:
             guest["operations"] += list(self.resources.names)
-            limits.update(resource_calls=16)
-        return {"kind": "codex", "model": self.model,
+            limits.update(resource_calls=self.budgets.tool_calls)
+        return {"kind": "codex", "model": self.model, 'policy': self.policy.public(),
+                'budget_scope': 'one CLI invocation; resource MCP calls counted; native CLI tool/reply/token counts not observed',
                 "windows": {"configured": False},
                 "resource_tools": self.resources.capabilities() if self.resources else {"configured": False},
                 "model_source": "configured" if self.model else "CLI default (not discovered)",
@@ -77,7 +80,8 @@ class Codex:
                        f"You run on Debian in {self.workdir}, answering a 9front rio user through 9P. "
                        "Your native file tools are read-only. No guest subtree is configured; "
                        "do not claim you can inspect or edit the guest filesystem.")
-        environment += ("\n" + self.resources.instructions() +
+        environment += '\n' + self.policy.instructions(self.budgets, native=True)
+        environment += ("\n" + self.resources.instructions(self.policy.mode) +
                         " Use the configured nueve MCP resource_* tools for namespace I/O; "
                         "native document editing/redirection is not the control interface."
                         if self.resources else
@@ -118,7 +122,8 @@ class Codex:
             # modules or persist account/user MCP configuration.
             values = {"command": sys.executable,
                       "args": ["-I", proxy, "--host", address[0], "--port", str(address[1]),
-                               "--session", scope.sid, "--deadline", str(deadline)],
+                               "--session", scope.sid, "--deadline", str(deadline),
+                               "--max-calls", str(self.budgets.tool_calls)],
                       "cwd": str(Path(__file__).resolve().parent.parent),
                       "enabled_tools": list(self.resources.names), "required": True,
                       "startup_timeout_sec": 5, "tool_timeout_sec": 8,

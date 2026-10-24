@@ -16,8 +16,11 @@ from agentfs.resources import ResourceClient, ResourceTools
 MAX_LINE = 65536
 
 
-def serve(client, deadline, input_stream, output_stream):
+def serve(client, deadline, input_stream, output_stream, max_calls=16):
+    if type(max_calls) is not int or not 1 <= max_calls <= 128:
+        raise ValueError('invalid resource call budget')
     calls = 0
+    mutation_unknown = False
     while True:
         line = input_stream.readline(MAX_LINE+1)
         if not line:
@@ -57,11 +60,18 @@ def serve(client, deadline, input_stream, output_stream):
             elif method == "tools/call":
                 calls += 1
                 try:
-                    if calls > 16:
-                        raise ValueError("Nueve resource call budget exceeded (16 per turn)")
+                    if calls > max_calls:
+                        raise ValueError(f"Nueve resource call budget exceeded ({max_calls} per turn)")
+                    if mutation_unknown and params.get('name') == 'resource_write':
+                        raise ValueError('previous resource outcome unknown; no automatic mutation retry in this invocation')
                     result = client.call(params.get("name"), params.get("arguments", {}), deadline)
                     response["result"] = {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}]}
                 except (ValueError, OSError) as exc:
+                    if params.get('name') == 'resource_write' and (isinstance(exc, OSError) or any(
+                            phrase in str(exc).lower() for phrase in ('timed out', 'outcome unknown', 'outcome may be unknown',
+                                'disconnected', 'short control write', 'short resource write', 'rio window creation failed',
+                                'resource 9p operation failed', 'connection failed', 'connection closed'))):
+                        mutation_unknown = True
                     response["result"] = {"isError": True, "content": [{"type": "text", "text": str(exc)[:512]}]}
             else:
                 response["error"] = {"code": -32601, "message": "method not supported"}
@@ -77,12 +87,13 @@ def main():
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--session", required=True)
     parser.add_argument("--deadline", type=float, required=True)
+    parser.add_argument('--max-calls', type=int, default=16)
     args = parser.parse_args()
     if (not args.session.isascii() or not args.session.isdigit() or not 1 <= args.port <= 65535
-            or not math.isfinite(args.deadline)):
+            or not math.isfinite(args.deadline) or not 1 <= args.max_calls <= 128):
         parser.error("invalid Nueve resource endpoint")
     serve(ResourceClient((args.host, args.port), args.session), args.deadline,
-          sys.stdin.buffer, sys.stdout.buffer)
+          sys.stdin.buffer, sys.stdout.buffer, args.max_calls)
 
 
 if __name__ == "__main__":

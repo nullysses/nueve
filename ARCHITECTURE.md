@@ -170,6 +170,53 @@ selection, and new conversations cannot release or bypass those reservations.
 Cancellation and deadlines retain their previous meaning. Capabilities describe
 configuration; they neither invoke models nor certify backend/mount health.
 
+## Host policy, budgets and turn evidence
+
+`agentfs/policy.py` holds frozen host `Policy`/`Budgets` values. Standalone startup
+defaults to strict/standard; `tools.session` explicitly chooses experimental/
+development. Flags are host-only: no tool, guest file, page or resource command
+can reconfigure them. Backend capabilities/instructions identify the selected
+mode and actual limits. Generation of text/code/recipes/ASCII art needs no tool;
+external effects use only configured tools. Web-after-file is allowed in either
+mode; only strict mode imposes the reverse same-turn mutation guard.
+
+Experimental dispatch replaces that guard with a warning and a conservative
+request-only post-web scope check. Recognized English save/display intent and
+literal destinations come from the latest user request, never tool output.
+Named file targets constrain edits/displays; a general save allows create-only
+files, while named output directories allow new files/directories in that scope.
+Unrequested file/window/resource effects are refused; generic resources still
+enforce their own registered names and literal command policies. This is not
+semantic proof against injection: ambiguous language, already authorized action
+classes and the meaning of content still require model judgment. It adds no
+authority outside the existing GuestFiles/mount/resource/network boundaries.
+
+Standard budgets are 16 tool calls, 9 model replies and 1024 generated tokens;
+development uses 48/24/4096. Both select 16K Ollama context and the existing
+120-second default deadline. Host flags override bounded counts/context; all
+tool families share one call counter and absolute deadline. Web/rio per-operation
+deadlines, global job/resource limits and cleanup are unchanged. Codex's MCP call
+budget is configurable; Nueve does not count native CLI internal tool/reply/token
+use, which stays bounded by one-shot execution time/output and process cleanup.
+
+`TurnReport` is allocated at submit and propagated through the worker ContextVar.
+It records bounded payload-free operations, warnings, confirmed/verified results,
+failures, uncertainty and unfinished batches. Existing capabilities expose a
+locked snapshot under `runtime`. Experimental Ollama replies show a short host record
+above assistant prose; `RenderedReply.history_text` keeps notices out of retained
+assistant history. Budget/deadline errors summarize completed work and mark the
+workflow unfinished. Cancellation/deadline can precede physical completion;
+accepted jobs keep capacity and may update their report during cleanup. Unknown
+mutations stop further mutations in the same turn rather than being retried.
+Codex effects are explicitly unobserved in the per-turn report; resource effects
+remain in ResourceScope's existing result/status files, while native CLI file
+effects are unobserved. No mutable per-conversation collector attributes an old
+cancelled CLI worker's effects to a newer invocation. The MCP helper separately
+latches uncertain resource writes and refuses further mutations for that
+invocation. Show acknowledgments can include
+the transmitted snapshot's bytes/SHA-256, calculated only after native text
+readback/exec confirmation, allowing comparison with an independent file read.
+
 ## Native rio executor
 
 `--windows` still configures the legacy `WindowTools` on Ollama and a shared
@@ -221,8 +268,8 @@ Clunk/disconnect fails pending work; timeout invalidates the lease. Late replies
 cannot acknowledge later operations, and no pending requests survive server
 restart. Conversation close invalidates its channel; reset/backend selection keep
 the namespace binding. New windows outlive the chat client in independent groups.
-After web use both window tools are blocked for that turn, alongside the existing
-guest mutation guard. File permissions, mount identity checks, web provenance,
+After web use strict policy blocks window tools; experimental policy warns and
+permits current-user-requested effects within scope. File permissions, mount identity checks, web provenance,
 global inference reservations and Codex cleanup remain unchanged.
 
 ## Namespace-native resource I/O
@@ -294,15 +341,16 @@ across server restart. Four operations globally and one per resource/conversatio
 are allowed; busy writes fail rather than queue. Caller flush/disconnection
 abandons its reply while accepted work retains capacity through completion.
 Backend cleanup drains accepted resource work before releasing its job slot.
-After web retrieval, generic writes are refused for that turn; reads/discovery
-remain available. Existing cancellation, pinned workspace and source-provenance
+After web retrieval strict policy refuses generic writes; experimental policy
+permits user-requested writes with a warning. Reads/discovery remain available.
+Existing cancellation, pinned workspace and source-provenance
 boundaries are preserved.
 
 Codex receives only an invocation-local, host-owned MCP configuration, using
 isolated Python and an absolute trusted script. MCP/plugin tables are cleared
 before adding the three resource tools, so guest project declarations cannot
 change their executable/environment. No persistent user config is written.
-The proxy uses newline-delimited STDIO JSON-RPC, a 16-call budget and the turn
+The proxy uses newline-delimited STDIO JSON-RPC, the host-configured call budget and the turn
 deadline, then the same 9P paths. Existing CLI sandbox, one-shot message history,
 bounded stdout/stderr and descendant cleanup remain intact. No new network
 protocol/listener or model provider is introduced. Real Codex inference is a
@@ -319,11 +367,12 @@ provider redirects. The new token is stripped from child environments; the web
 worker receives it only over its private stdin. Codex's existing native web
 search setting remains disabled and its invocation/process cleanup is preserved.
 
-The Ollama loop dispatches web and guest tools under one deadline and one
-16-call/9-reply budget. Results are structured tool data, tagged as snippets or
-fetched pages, not promoted to system messages. A per-turn guard refuses guest
-mutations after a web call; guest reads still work and subsequent explicit
-file-only turns retain existing tools. Pinned mount identity, descriptor-relative
+The Ollama loop dispatches web/guest/resource tools under one deadline and the
+host-configured call/reply budget. Results are structured tool data, tagged as
+snippets or fetched pages, not promoted to system messages. Strict policy refuses
+mutations after a web call; experimental policy permits the user's requested
+save/display workflow with a warning and request-derived scope checks. Guest
+reads and file-only turns retain their tools. Pinned mount identity, descriptor-relative
 access and Codex's private mount view are unchanged. No page can configure a
 backend or expand permissions.
 

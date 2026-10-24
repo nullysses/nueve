@@ -104,7 +104,7 @@ class GuestFiles:
                  "Text tools accept UTF-8 regular files up to 65536 bytes and listings of 128 entries. "
                  "No symlinks, hard links, devices, deletion, or shell execution through guest_* tools. "
                  "guest_write creates by default; overwriting requires overwrite=true. guest_edit "
-                 "replaces exactly one occurrence of old text. At most 16 calls and 9 model replies per turn.")
+                 "replaces exactly one occurrence of old text. Host-configured turn budgets apply.")
         return (f"You run on Debian, answering a user in a 9front rio window through 9P. "
                 f"The configured writable guest subtree is {self.guest_path}, exposed live over 9P "
                 f"at host path {self.root}. These are aliases for the SAME files, not copies. "

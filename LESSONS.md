@@ -783,3 +783,145 @@ actual guest/FUSE experiment above. Moving upstream links are explanations, not
 proof of the installed kernel revision. Apply these lessons to explicitly scoped
 control/status services; streaming subscriptions, arbitrary commands and generic
 GUI frameworks remain outside this implementation.
+
+## Experimental workflow policy — 2026-10-23
+
+The previous loop had a real one-way guard: **after a web call**, file mutations,
+legacy window tools and generic resource writes were blocked. It never forbade
+web fetching after file operations or composition of original text/ASCII art.
+Those broader claims were model inventions. Sources: the former branches in
+`Ollama.chat` (`agentfs/backends.py`), and the old web/window/resource instruction
+strings. Do not explain a refusal as a runtime limit without checking the actual
+tool result and host configuration.
+
+`agentfs/policy.py` now owns frozen policy/budget values. Standalone startup stays
+strict/standard; `tools.session` selects experimental/development. The latter
+permits requested post-web file/resource/window effects with one host warning,
+under current-request intent/path checks and the original lower-level boundaries.
+Named file targets constrain edits and displays; a general save creates new files
+only. Literal output directories constrain new output to that directory. Pages
+and guest files do not supply policy or intent. This is a conservative English
+request/path check, not semantic authorization proof or injection immunity.
+Instructions may still misread ambiguous wording or misuse an already authorized
+scope. Regression fixtures explicitly cover unrelated named-file mutations,
+research-only requests and attempted policy changes.
+
+Exact strict/development comparison commands (with the existing verified mount):
+
+```sh
+python3 -m agentfs --backend ollama --port 5665 --resources-rio --web-fetch \
+  --guest-root "$PWD/.runtime/guest" --guest-path /usr/glenda/nueve \
+  --policy experimental --budget-preset development
+# For a separate comparison run on an unused port:
+python3 -m agentfs --backend ollama --port 5667 --resources-rio --web-fetch \
+  --guest-root "$PWD/.runtime/guest" --guest-path /usr/glenda/nueve \
+  --policy strict --budget-preset standard
+```
+
+The second command is a reproduction example, not a claim that a strict live
+comparison server was run. Budget and policy presets are independent. Development
+uses 48 calls, 24 model replies, 4096 generated tokens, 16K context and the existing
+120-second deadline. Host overrides remain finite. Codex counts resource MCP
+calls; its internal native calls/tokens remain unobserved, bounded by the existing
+one-shot process deadline/output limits rather than an invented native-call cap.
+
+`TurnReport` supplies payload-free current-turn evidence in capabilities.runtime:
+verified writes, confirmed resource effects, failed/unknown/running operations,
+warnings and unfinished batches. Experimental rendering keeps notices separate
+from assistant history. On cancellation the worker may finish already accepted
+effects; the report can update, but the abandoned answer does not become a new
+success. An unknown mutation stops further mutations in that turn. Native Codex
+resource operations retain their existing filesystem result/status records;
+per-turn Codex effects and native CLI file effects are explicitly unobserved.
+A mutable per-conversation collector could misattribute an older cancelled
+worker's effects to a newer invocation, so it is not used. The MCP helper latches
+uncertain writes per invocation. `WindowTools.execute` attaches SHA-256/byte evidence
+for the exact show snapshot only after its existing native text-readback/exec
+acknowledgment; comparing a later pathname alone would not identify that snapshot.
+
+Automated fake-inference workflows use real local 9P and the existing fake guest
+executor in `tests/test_policy.py`. A 20-tool search/fetch/read/save/display fixture
+exceeds the former 16-call budget and completes inside the development budget.
+Tests also cover strict rejection, ASCII composition without tools, mount loss,
+deadline/cancellation capacity, unknown outcomes, budget exhaustion and MCP budget
+propagation. Run `python3 -m unittest discover -s tests -v` and
+`git diff --check`; final counts/evidence are in `VALIDATION.md`.
+
+Real-Qwen preflight used an isolated temporary local workspace and a fake guest:
+`python3 -u /tmp/nueve-policy-qwen-simulation.py`. Initial cat requests with 32K
+context failed after a directory creation. The captured Ollama response was:
+
+```text
+llama-server returned invalid tool call arguments for "guest_write": unexpected end of JSON input
+```
+
+This was HTTP 500 from generated tool arguments, not Nueve denying ASCII art,
+not evidence that file writing was forbidden, and not proof of out-of-memory.
+The completed mkdir and unfinished workflow were reported accurately. No guest
+files/windows were involved. A smaller ASCII-star preflight with 16K context
+performed mkdir/write/read/show; its first diagnostic assumed a root-level file,
+but Qwen chose `art/art.txt`. That assumption failed despite actual simulated
+display. The corrected checker read the verified path from the runtime record
+and compared its bytes to the fake executor's snapshot:
+`python3 -u /tmp/nueve-policy-qwen-simulation-4.py` succeeded with 83 ASCII bytes,
+SHA-256 `3dba6f2457f2248d73511fa012a8b96c62f9e7f662fb8a3f590f05c68b08b2da`.
+ID 101 was a **fake** acknowledgment. Both the prompt and context changed, so do
+not attribute the recovery solely to context size. The preset retains the known
+16K context; callers can explicitly choose larger contexts supported by their host.
+
+A second rio conversation can coexist with the old one; no `/quit` is required
+in the original client. The user started the experimental client using:
+
+```rc
+srv -n tcp!10.0.2.2!5665 nueve-policy /n/nueve-policy
+rc /n/nueve-policy/chat.rc tcp!10.0.2.2!5665
+```
+
+This only reconnects the namespace-local executor. Filesystem queries independently
+confirmed conversation 1, experimental policy, 48/24/4096/16384 limits, public
+fetch enabled, search disabled and the rio executor available. The operator was
+asked to enter the ASCII workflow in that client. Subsequent observed effects
+are recorded separately in `VALIDATION.md`; startup alone is not a passed workflow.
+
+The bounded native-console observation found no submitted turn, so live prompts
+were subsequently host-submitted through `Client(port=5665).ask('1', prompt)`.
+Record that distinction: connected rio executor does not mean a question was
+typed into the console. The first star workflow saved 272 ASCII bytes and got
+window 31, but its file included literal `\\n` sequences. Do not universally
+unescape `guest_write` strings: that would corrupt intentional code/JSON. Also,
+`guest_write` already reads and compares bytes; a verifier requiring a separate
+`guest_read` can falsely reject a correctly read-back write.
+
+Independent exact-file display verification used the ordinary resource client:
+
+```python
+import time
+from agentfs.resources import ResourceClient
+result = ResourceClient(('127.0.0.1', 5665), '1').call(
+    'resource_write', {'path': 'resources/rio/ctl',
+                       'message': "new cat '/usr/glenda/nueve/policy-pattern.txt'"},
+    time.monotonic() + 8)
+```
+
+That command followed a new model request to generate a small diamond using only
+asterisks, spaces and actual line breaks, save the absolute path without
+overwriting, read it and display it. Qwen's runtime recorded verified write,
+explicit read and confirmed native window **33**. Pinned GuestFiles independently
+read **43 bytes/five lines**, SHA-256
+`b2411c67603bd89e28bd017cb05dd3bb97ea48d5a9f28243d70b0c9b3f3f4a57`.
+The separate known control command produced **34**, with unchanged source bytes.
+The initial star's independent display was **32**. Temporary host diagnostics
+were `/tmp/nueve-policy-submit-live.py`, `/tmp/nueve-policy-live-verified.log`,
+and `/tmp/nueve-policy-pattern-live.py`/`.log`; durable reproductions are the
+startup/control commands here and fixture regressions in the repository.
+No live Brave or paid Codex call was used. Manual controls were not re-claimed.
+
+The 5665 process did not hot-reload final host-only digest-reporting and minor
+guard refinements; their evidence is automated, not live. The independent
+display checks above use known commands plus the unchanged C text-readback/exec
+contract, not nonexistent digest fields. Keep active conversations alive; apply
+all code changes by restarting the host and reconnecting when the user is ready.
+Known atomic create collisions are failures, not uncertain writes: treating an
+existing directory as unknown would unnecessarily stop ordinary follow-up work.
+Actual short writes, mount loss and lost/timeout acknowledgments remain uncertain
+and must never trigger an automatic mutation retry.

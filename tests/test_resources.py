@@ -474,6 +474,8 @@ class ResourceWireTests(unittest.IsolatedAsyncioTestCase):
                     key, value = sys.argv[i+1].split('=', 1)
                     config[key.rsplit('.', 1)[1]] = json.loads(value)
             assert config['enabled_tools'] == ['resource_list', 'resource_read', 'resource_write']
+            args = config['args']
+            assert args[args.index('--max-calls')+1] == '48'
             assert 'mcp_servers={}' in sys.argv and 'plugins={}' in sys.argv
             assert '--sandbox' in sys.argv and '--ephemeral' in sys.argv
             p = subprocess.Popen([config['command'], *config['args']], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
@@ -491,11 +493,18 @@ class ResourceWireTests(unittest.IsolatedAsyncioTestCase):
             p.stdin.close(); p.wait(timeout=1)
         ''')
         from agentfs.codex import Codex
-        self.agent.backend = Codex(str(fake.workdir), executable, timeout=3, resources=resources.ResourceTools())
+        from agentfs.policy import Policy, Budgets
+        self.agent.backend = Codex(str(fake.workdir), executable, timeout=3, resources=resources.ResourceTools(),
+                                   policy=Policy('experimental'), budgets=Budgets.configured('development'))
         task = asyncio.create_task(asyncio.to_thread(self.client.ask, self.sid, 'Open using namespace resources'))
         token, _, _ = await self.packet()
         await self.ack(token, 15)
         self.assertIn('confirmed window 15', await task)
+        runtime = self.agent.capabilities(self.session)['runtime']
+        self.assertEqual(runtime['operations'], [])
+        self.assertTrue(self.session.resources.results['rio']['confirmed'])
+        self.assertEqual(self.session.resources.results['rio']['result']['window_id'], 15)
+        self.assertIn('native CLI file effects unobserved', runtime['observation_scope'])
 
 
 class MCPTests(unittest.TestCase):

@@ -1,5 +1,6 @@
 """Bounded, per-conversation guest window requests over the existing 9P mount."""
 import asyncio
+import hashlib
 from contextvars import ContextVar
 import math
 import secrets
@@ -119,7 +120,7 @@ class WindowTools:
                 "global_pending": MAX_PENDING, "per_conversation_pending": 1,
                 "width_pixels": [160, 1600], "height_pixels": [100, 1200]}
 
-    def instructions(self):
+    def instructions(self, policy='strict'):
         return ("Guest rio tools: window_open creates a real interactive shell window; window_show_file "
                 "displays an authorized UTF-8 text file snapshot in a new interactive window. "
                 "Call the tool, do not just explain commands. No shell command argument is accepted. "
@@ -127,7 +128,9 @@ class WindowTools:
                 "Dimensions are optional: width 160–1600 and height 100–1200 pixels; rio chooses placement. "
                 "Only a successful tool acknowledgment proves creation. Do not invent window IDs. "
                 "On timeout the outcome is unknown: do not retry automatically. No resize/delete tools exist. "
-                "Window tools are blocked after web retrieval in the same turn; ask for a separate turn. "
+                + ("After web retrieval, experimental policy permits current-user-requested windows with a host warning. "
+                   if policy == 'experimental' else
+                   "Window tools are blocked after web retrieval in the same turn under strict policy. ")
                 + (f"File paths must be within {self.files.guest_path}; text is limited to 65536 bytes, no links or binary files."
                    if self.files else "File display is unavailable: no authorized guest workspace is configured."))
 
@@ -172,4 +175,10 @@ class WindowTools:
             channel.request("show" if name == "window_show_file" else "open",
                             args.get("width", 0), args.get("height", 0), text, deadline), loop)
         # request() owns the deadline and capacity until its finally completes.
-        return result.result()
+        outcome = result.result()
+        if name == 'window_show_file':
+            # The acknowledgment follows native text readback. Retain evidence
+            # for that exact transmitted snapshot, not a later pathname read.
+            outcome = {**outcome, 'displayed_bytes': len(text),
+                       'displayed_sha256': hashlib.sha256(text).hexdigest()}
+        return outcome

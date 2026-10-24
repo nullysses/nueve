@@ -1,5 +1,125 @@
 # Live validation — 2026-10-22
 
+## Experimental workflow policy — 2026-10-23
+
+Final automated check:
+
+```sh
+python3 -m unittest discover -s tests -v
+git diff --check
+```
+
+**148 tests pass, no skips** (15.211 seconds). All inference/provider responses
+in the automated suite are fake or fixture-backed; no inference credentials,
+Brave credentials or paid service are required. The 18 new policy tests cover:
+ASCII composition without a tool/workspace; generated ASCII save/read/show;
+public-text fetch/save-with-source/show; a 20-tool search/fetch/summarize/save/show
+workflow within development budgets; strict rejection versus experimental
+permission/warnings; legacy window coexistence; unrelated page-injected paths
+and policy-change requests; create-only generic saves and named output
+directories; file-before-web; host defaults/overrides/frozen configuration;
+actual Ollama generation/context options; MCP call limits; failed/unknown
+outcomes, known create collisions, guest errors after dispatch without automatic
+retry, mount loss, budgets, deadlines, cancellation
+and capacity. The existing FUSE/mount-replacement, 16-component walks, SSRF/TLS,
+web attribution, process cleanup and backend-selection tests also pass.
+
+The existing fake-Codex/real-STDIO-MCP/real-local-9P integration now checks the
+48-call development override and records the confirmed fake resource effect.
+Native Codex file/tool/reply/token use remains explicitly unobserved; Nueve
+enforces CLI deadline/output/process cleanup and its resource-call budget,
+without claiming a native internal-call limit. **No live Codex inference ran.**
+No environmental failures occurred in the final automated suite. Earlier
+implementation regressions caught during development (strict exact error
+messages, request-only summary destination recognition, and omitted context
+options without web tools) were corrected before this final run.
+
+Separate real-model preflight used installed local
+`qwen3:4b-instruct-2507-q4_K_M`, discovered with `ollama list`, with a temporary
+ordinary-directory fixture and a **fake guest executor**. Initial cat requests
+failed after mkdir with Ollama HTTP 500. The captured provider detail was
+`invalid tool call arguments for "guest_write": unexpected end of JSON input`.
+This is a generated-argument/provider failure, not a filesystem policy refusal
+or proven out-of-memory condition. A smaller star request with 16K context
+completed mkdir/write/read/show; the corrected checker read Qwen's actual
+runtime-recorded path `art/art.txt`, compared its 83 bytes with the fake display
+snapshot, and passed. Fake ID 101 is not a guest window. These real inference
+diagnostics are separate from the automated count above.
+
+Actual guest validation used the existing verified FUSE workspace, an isolated
+combined server on **5665**, `--policy experimental --budget-preset development
+--resources-rio --web-fetch`, and the unchanged native guest client/executor.
+The user kept the original chat alive and started a second rio client:
+
+```rc
+srv -n tcp!10.0.2.2!5665 nueve-policy /n/nueve-policy
+rc /n/nueve-policy/chat.rc tcp!10.0.2.2!5665
+```
+
+Filesystem queries confirmed conversation 1 idle, experimental mode,
+48 calls / 24 replies / 4096 generated tokens / 16384 context, public fetch
+enabled, search disabled and executor available. The native console request
+was not entered during the bounded observation period. The agent then submitted
+the following prompts through that conversation's **9P request files**, not
+injected keyboard input or claims of user typing:
+
+1. Generate a small ASCII star, save `/usr/glenda/nueve/policy-art.txt`, read it
+   back and display it. Qwen created `/usr/glenda/nueve/policy`, wrote **272
+   bytes** with mandatory write-readback verification, then received native
+   creation acknowledgment **31**. Its content contained literal backslash-n
+   sequences and was poorly formatted. A diagnostic incorrectly required an
+   additional explicit `guest_read` and failed; actual `guest_write` already
+   reads/compares the bytes. Independent filesystem read and a known complete
+   `new cat '/usr/glenda/nueve/policy-art.txt'` command confirmed exact-file
+   display in **32**, with the file unchanged. This proves I/O, not artwork
+   quality. The host did not silently unescape or rewrite the generated content.
+2. A fresh request asked for an ASCII diamond using only asterisks, spaces and
+   **actual line breaks**, saved as `/usr/glenda/nueve/policy-pattern.txt`, read
+   back and displayed. Runtime recorded `guest_write` done/verified, `guest_read`
+   done and `resource_write` done/confirmed with native ID **33**. This was one
+   turn (`2 done`) with **43 bytes and five actual lines**. Independent pinned
+   file read found only the requested ASCII characters and SHA-256
+   `b2411c67603bd89e28bd017cb05dd3bb97ea48d5a9f28243d70b0c9b3f3f4a57`.
+   A separate exact-file display command confirmed native ID **34**; the source
+   bytes were unchanged afterward. These are actual local Qwen/guest effects,
+   not model claims or fake acknowledgments.
+
+The independent displays reuse the native executor's text-snapshot comparison
+and fixed shell-exec acknowledgment. No mouse/keyboard automation, arbitrary
+guest commands or transcript scraping was used. No new manual scrolling,
+resizing or closing check is claimed for this revision; native window code is
+unchanged from Milestone 4. No live web research/save workflow or Brave search
+was run here; those combinations use automated fixtures. Both warnings and
+strict-mode rejection are verified automatically, not asserted from these
+web-free live turns.
+
+The live 5665 process was started before the final snapshot-digest reporting,
+named-directory and known-collision/uncertain-outcome refinements. Those final
+details are covered by the final automated suite; the running process did not
+hot-reload them. Its tested core experimental policy/budgets and ASCII dispatch
+were unchanged. New show results can carry exact snapshot bytes/SHA-256;
+**those new fields were not claimed as live evidence above**. The live check
+instead used independent reads and known exact-file control commands. Restart
+and reconnect when ready to load every final change; the active test client,
+original conversation, generated files and windows were left available.
+
+Remaining limitations: the request-only English/path check is conservative and
+cannot prove semantic task relevance or prompt-injection immunity. Generic save
+requests allow new files; literal destinations are needed for post-web edits.
+Models can still refuse, choose unnecessary mkdir steps, produce poor formatting
+or invalid tool JSON. Runtime evidence, not prose, identifies actual effects.
+Context/output/deadline limits can still interrupt work; completed effects are
+not rolled back and uncertain mutations are never automatically repeated.
+
+Changed files: `AGENTS.md`, `README.md`, `ARCHITECTURE.md`, `LESSONS.md`,
+`VALIDATION.md`, `agentfs/policy.py`, `agentfs/__main__.py`, `agentfs/backends.py`,
+`agentfs/codex.py`, `agentfs/guestfiles.py`, `agentfs/protocol.py`,
+`agentfs/resource_mcp.py`, `agentfs/resources.py`, `agentfs/web.py`,
+`agentfs/windows.py`, `tools/session.py`, `tests/test_policy.py`, and
+`tests/test_resources.py`. Guest source, 9P opcodes and network transport are
+unchanged; configured writable path scopes and resource command authority were
+not expanded.
+
 ## Milestone 5 — namespace resource I/O, 2026-10-23
 
 Automated checks on the final capability-catalog change:

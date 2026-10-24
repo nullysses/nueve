@@ -12,6 +12,7 @@ from .guestfiles import GuestFiles, GuestMountError
 from .web import WebTools
 from .windows import WindowTools
 from .resources import ResourceRegistry, ResourceTools
+from .policy import Policy, Budgets
 
 
 def discover_model():
@@ -37,6 +38,10 @@ async def main():
                    help="Codex model (otherwise CLI default)")
     p.add_argument("--ollama-url", default=os.getenv("AGENT9_OLLAMA_URL", "http://127.0.0.1:11434"))
     p.add_argument("--timeout", type=float, default=120)
+    p.add_argument('--policy', choices=('strict', 'experimental'), default='strict', help='host-owned workflow policy')
+    p.add_argument('--budget-preset', choices=('standard', 'development'), default='standard')
+    for flag in ('tool-calls', 'model-replies', 'generated-tokens', 'context-tokens'):
+        p.add_argument('--' + flag, type=int, help='finite host override of the budget preset')
     p.add_argument("--web-fetch", action="store_true", help="enable bounded public web fetching for Ollama")
     p.add_argument("--windows", action="store_true", help="enable native-client rio window tools for Ollama")
     p.add_argument("--resources-rio", action="store_true", help="expose filtered rio control/status resources to both backends")
@@ -54,6 +59,12 @@ async def main():
     args = p.parse_args()
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         p.error("timeout must be finite and positive")
+    try:
+        policy = Policy(args.policy)
+        budgets = Budgets.configured(args.budget_preset, tool_calls=args.tool_calls, model_replies=args.model_replies,
+                                     generated_tokens=args.generated_tokens, context_tokens=args.context_tokens)
+    except ValueError as exc:
+        p.error(str(exc))
     files = None
     if args.guest_root or args.guest_path:
         try:
@@ -76,19 +87,20 @@ async def main():
             if name == "codex":
                 backends[name] = Codex(args.codex_workdir or (files.root if files else None),
                                        args.codex_cli, args.codex_model or model,
-                                       args.timeout, files=files, resources=ResourceTools() if resources else None)
+                                       args.timeout, files=files, resources=ResourceTools() if resources else None,
+                                       policy=policy, budgets=budgets)
             elif name == "echo":
                 backends[name] = Echo()
             else:
                 backends[name] = Ollama(args.ollama_model or model or discover_model(),
                                         args.ollama_url, args.timeout, files=files, web=web,
                                         windows=WindowTools(files) if args.windows else None,
-                                        resources=ResourceTools() if resources else None)
+                                        resources=ResourceTools() if resources else None, policy=policy, budgets=budgets)
         agent = Agent(timeout=args.timeout, backends=backends, default_backend=args.backend,
                       enable_windows=args.windows or args.resources_rio, resources=resources)
         server = await serve(agent, args.host, args.port)
-        logging.warning("agent9 listening on %s:%s default=%s backends=%s",
-                        args.host, args.port, args.backend, ",".join(backends))
+        logging.warning("agent9 listening on %s:%s default=%s backends=%s policy=%s tool_calls=%s model_replies=%s",
+                        args.host, args.port, args.backend, ",".join(backends), policy.mode, budgets.tool_calls, budgets.model_replies)
         async with server:
             await server.serve_forever()
     except (ValueError, OSError) as exc:

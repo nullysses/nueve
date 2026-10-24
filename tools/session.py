@@ -202,13 +202,13 @@ def run(args):
             files.close()
         command = [sys.executable, "-m", "agentfs", "--backend", "codex", "--enable-backend", "ollama",
                    "--port", "5645", "--guest-root", str(session.mount), "--guest-path", "/usr/glenda/nueve",
-                   "--web-fetch", "--resources-rio"]
+                   "--web-fetch", "--resources-rio", '--policy', args.policy, '--budget-preset', args.budget_preset]
         if args.ollama_model:
             command += ["--ollama-model", args.ollama_model]
         session.start("agent", command)
         session.wait(lambda: set(read_agent(5645, "backends").split()) == {b"codex", b"ollama"},
                      15, "combined Codex/Qwen server")
-        print("Ready: Codex + Qwen on 5645; workspace /usr/glenda/nueve. Ctrl-C stops host services; QEMU stays running.", flush=True)
+        print(f"Ready: Codex + Qwen on 5645; workspace /usr/glenda/nueve; policy={args.policy}, budgets={args.budget_preset}. Ctrl-C stops host services; QEMU stays running.", flush=True)
         while True:
             session.check()
             if not os.path.ismount(session.mount):
@@ -224,6 +224,8 @@ def main():
     p.add_argument("--disk", type=Path, default=Path.home() / "VMs/9front/disk.qcow2")
     p.add_argument("--ollama-model", help="exact installed model; otherwise discover Qwen")
     p.add_argument("--guest-timeout", type=float, default=300)
+    p.add_argument('--policy', choices=('strict', 'experimental'), default='experimental')
+    p.add_argument('--budget-preset', choices=('standard', 'development'), default='development')
     args = p.parse_args()
     if not 1 <= args.guest_timeout <= 3600:
         p.error("guest timeout must be from 1 to 3600 seconds")
