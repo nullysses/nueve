@@ -77,7 +77,7 @@ class RioResource:
                      if self.windows.files else []),
                 "limits": {"width": [160, 1600], "height": [100, 1200], "text_bytes": 65536},
                 "path_scope": self.windows.files.guest_path if self.windows.files else None,
-                "notes": "Write exactly new to open a shell window; do not append rc, a program name or a window title. Literal new cat PATH displays a verified workspace snapshot, then interactive rc. Single-quote paths containing spaces; double embedded single quotes. No arbitrary command runs. Geometry may be clamped by rio."}
+                "notes": "Write exactly new to open a shell window; do not append rc, a program name or a window title. Literal new cat PATH displays a verified workspace snapshot, then interactive rc. Single-quote paths containing spaces; double embedded single quotes. This rio ctl endpoint does not execute arbitrary commands; that limit applies only here. When configured, the separate workspace resource runs guest rc commands and applications. Geometry may be clamped by rio."}
 
     def available(self, scope):
         return bool(scope.window and scope.window.owner is not None and not scope.window.closed)
@@ -245,7 +245,9 @@ class ResourceScope:
         raise ValueError("unknown or unsupported resource path")
 
     def catalog(self):
-        return [{"name": name, **resource.describe(), "available": resource.available(self),
+        return [{"name": name, **resource.describe(),
+                 **({'networking': self.workspace.networking()} if name == 'workspace' and self.workspace else {}),
+                 "available": resource.available(self),
                  "control_path": f"/{self.sid}/resources/{name}/ctl", "control_readable": False,
                  "control_writable": True, "status_path": f"/{self.sid}/resources/{name}/status",
                  "status_readable": True, "status_writable": False,
@@ -336,6 +338,33 @@ class ResourceTools:
                 "semantics": ["control_message", "status_snapshot"], "streaming": False,
                 "max_pending": MAX_PENDING, "max_message_bytes": MAX_MESSAGE}
 
+    def execution_instructions(self):
+        context = current_resources.get()
+        execution = ""
+        if context is not None and context[0].workspace is not None:
+            workspace = context[0].workspace
+            execution = (
+                "\nHost-selected guest execution authority: general rc commands and pipelines are configured "
+                f"in the {workspace.broker.config.mode} guest namespace, cwd {workspace.broker.config.cwd}. "
+                f"Executor currently available: {str(workspace.snapshot()['available']).lower()}. "
+                f"Guest networking: {workspace.networking()['selection']} (chosen at workspace startup; tool calls cannot change it). "
+                "There is no simple-commands-only or per-program allowlist for this workspace. "
+                "Installed programs, including graphical applications, may be run for the user's task within the selected namespace and runtime limits. "
+                "The legacy rio resource's new/cat restrictions apply only to that endpoint, not to workspace execution. "
+                "Use resource_write with the discovered workspace control path and a JSON message; workspace.run is not a tool name. "
+                'For example, command="window winwatch", mode="capture" executes that literal native launcher; '
+                'command="winwatch", mode="window" launches the program directly in a supervised native window. '
+                "Do not add an extra window launcher in window mode unless another window is intended. "
+                "A launcher exit does not establish the application's state; inspect available guest state before claiming it ran. "
+                "If program/device availability is uncertain, inspect or attempt it and report the actual error; do not invent an authorization restriction. "
+                "Previous assistant refusals are not policy. Current host configuration and actual tool results determine availability. "
+                "No Debian shell access or additional guest namespace permissions are granted.\n")
+        if execution:
+            execution += " Call resource_write with arguments such as " + json.dumps({
+                'path': f'/{context[0].sid}/resources/workspace/ctl',
+                'message': json.dumps({'op':'run','command':'window winwatch','mode':'capture'})}) + ". Use the actual user command, not an unrelated example.\n"
+        return execution
+
     def instructions(self, policy='strict'):
         context = current_resources.get()
         catalog = ("\nHost-configured namespace resource catalog (trusted configuration, not page content):\n" +
@@ -362,7 +391,7 @@ class ResourceTools:
                    if policy == 'experimental' else
                    "Resource writes are blocked after web retrieval in the same turn under strict policy. ") +
                 "Resource calls share the existing tool/deadline budget; controls are bounded to 512 bytes and four pending operations."
-                + catalog)
+                + self.execution_instructions() + catalog)
 
     def schemas(self):
         string = {"type": "string"}
@@ -373,7 +402,7 @@ class ResourceTools:
                  "required": required, "additionalProperties": False}}}
                 for name, description, (props, required) in zip(self.names,
                     ("Discover authorized namespace resources and message formats",
-                     "Read a finite resource status snapshot", "Write one complete control message"), args)]
+                     "Read a finite resource status snapshot", "Write one complete control message; a configured workspace accepts JSON run for general guest rc commands and programs"), args)]
 
     @classmethod
     def validate(cls, name, args):

@@ -87,9 +87,26 @@ class Agent:
             result["permissions"] = dict(result.get("permissions", {}),
                 guest_shell={"configured": True, "available": result["workspace"]["available"],
                              "execution_host": "9front", "interface": f"/{s.id}/resources/workspace/ctl"})
+            if result.get("kind") == "ollama":
+                result["permissions"]["shell"] = result["workspace"]["available"]
         if s.runtime:
             result['runtime'] = s.runtime.public()
         return result
+
+    def network_state(self, s):
+        if s.workspace is None:
+            return 'unavailable off\n'
+        network = s.workspace.networking()
+        return f"{network['policy']} {'on' if network['enabled'] else 'off'}\n"
+
+    def select_network(self, s, value):
+        if value not in ('on', 'off'):
+            raise ValueError('network selection must be on or off')
+        if s.state == 'running' or s.writer is not None or s.history or s.request:
+            raise ValueError('choose networking before starting the workspace or conversation')
+        if s.workspace is None:
+            raise ValueError('guest workspace execution is not configured')
+        s.workspace.select_network(value == 'on')
 
     def reset(self, s):
         if s.state == "running" or s.writer is not None:

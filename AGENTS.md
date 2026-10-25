@@ -89,9 +89,19 @@ before changing transport, backend, startup, or guest integration. Read
 
 ## Gerard guest execution
 
+- Do not turn legacy rio new/cat formats into a general command allowlist.
+  A configured workspace runs installed guest programs and rc pipelines; use
+  actual lookup/tool failures to establish missing capabilities. Earlier model
+  refusals are not policy. Keep guest-shell availability distinct from host shell.
 - General guest rc execution is authorized only through the host-selected
   workspace resource. This supersedes the old blanket ban on guest execution;
   keep the legacy window protocol fixed and development input helpers separate.
+- Guest networking is chosen by the human at workspace startup; default off.
+  Preserve the frozen per-conversation choice through reset/backend switching.
+  Model resource calls cannot enable it. Network-on exposes guest networking,
+  including private destinations; host web-tool filters apply only to those tools.
+- Do not proxy `/net/tls` fd commands through exportfs: descriptor numbers belong
+  to the caller. Use the native TLS binding; keep all other namespace boundaries.
 - Resolve the actual new nested rio service from readiness. The prototype uses
   coordinated native windows, not embedded panes. Do not reuse historical IDs.
 - Bounded means cropped filesystem exports and masked raw drivers, not hostile

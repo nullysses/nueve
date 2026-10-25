@@ -43,6 +43,46 @@ namespace and rights. Detached/new-rio-owned processes are not a whole-guest job
 quota. The configured namespace is reapplied for each command; child namespace
 changes do not persist. Both human shell and agent commands share files/rio.
 
+Shared execution guidance explicitly scopes legacy rio allowlists to their own
+endpoint and describes workspace commands as general rc, not a program enum.
+Discovery includes complete run-control JSON examples. The existing bounded
+no-action reminder repeats this trusted authority without executing/retrying
+anything itself. Both backends receive the same guidance. Ollama's per-session
+shell metadata follows executor readiness; `host_shell` remains false. These
+presentation corrections add no runtime permissions or command-specific tools.
+
+### Networking selected in Gerard
+
+The native console prompts for on/off **before** starting a bounded workspace,
+with Enter selecting off. A per-conversation `network` file accepts one exact
+on/off write before startup; reads report policy/state. The host checks that no
+writer, turn/history, job or executor has established the environment. Reading
+`workspace-config` freezes the choice before C consumes it, closing a race before
+executor registration. Rejected changes leave state intact. Reset/backend changes
+retain selection. `/network` is informational once running. Model resource tools
+have no networking-selection operation. `--guest-network-policy disabled` can
+forbid enabling it; default optional still starts offline without human selection.
+This is a trusted-local control interface, not cryptographic proof of human origin.
+Full mode inherits its network and does not pretend to enforce an offline option.
+
+The selected configuration carries a literal `network on` record. Trusted native
+setup exports the invoking guest's `/net` (and `/net.alt` when present), including
+its existing cs/DNS mounts, into every selected child namespace. It requires
+`/net/tcp/clone` and `/net/cs`; no guest IP configuration is rewritten. The network
+providers are owned by this workspace and cleaned with its other projections.
+Network access can reach the guest identity's destinations/control files, including
+private addresses; the separate host web-tool destination filter does not govern
+arbitrary guest commands. This adds no Debian execution or filesystem roots.
+
+TLS is a significant native semantic boundary: `/net/tls/*/ctl` accepts a process
+file descriptor (`tls(3)`), which cannot be proxied through exportfs as though the
+number referred to the caller. Network exports exclude `/tls`; the native C
+namespace binds `#a` locally at `/net` before driver masking (and at alternate
+network mount when present). Existing masks still deny reopening raw drivers.
+This preserves caller-side descriptor semantics instead of executing TLS fd
+commands in the export server. Actual connectivity, DNS and TLS failures remain
+operational results; a selected-on flag alone does not prove Internet access.
+
 The backend-independent resource `workspace` reuses `resource_list/read/write`
 and Codex's existing MCP bridge. Its `ctl` accepts bounded run/status/cancel JSON;
 `status` exposes observable job state; `result` is the existing per-connection

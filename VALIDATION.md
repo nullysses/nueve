@@ -1105,3 +1105,67 @@ The final frontend object also linked successfully as a complete native binary:
 `6l -o gerard-final gerard.6 windows.6 surface.6 workspace-client.6 viewer.6 markdown.6 viewstate.6`
 in the same guest build directory, with empty exit status and no diagnostics.
 The already-running client was not replaced by this compile/link check.
+
+## Correct guest execution authority and false command restrictions (2026-10-24)
+
+**183 tests passed**, no skips, in 16.094 seconds with
+`python3 -m unittest discover -s tests -v`; `git diff --check` passed.
+Three new tests verify literal `window winwatch` forwarding through real local
+9P, readiness-dependent shell metadata and scoped host instructions, and recovery
+from a stale refusal via the existing bounded reminder with exactly one command
+delivery. Existing Ollama and fake-Codex prompt-delivery tests also assert the
+shared general-command authority. These checks use fake inference/executors.
+
+Independent live observations: active bounded workspace dc248950… was ready on
+5681, conversation2. A host-submitted literal `window winwatch` launcher exited
+successfully without diagnostics; that exit alone does not confirm an app. The
+user reported persuading Qwen to create the window, separately from this exit
+record. An attempted inspection through an old full-mode executor failed because
+that executor was unavailable; no successful process-placement check is claimed
+for this incident, and no additional window was requested after the user's update.
+
+A separate local-Qwen **tool-choice-only** probe used the installed
+`qwen3:4b-instruct-2507-q4_K_M`, corrected shared instructions, simulated ready
+resource discovery, and an earlier false-refusal history. The first clarification
+still refused. With concrete complete JSON examples and restated execution
+authority, it selected the correct workspace `resource_write` for `window winwatch`.
+The probe intercepted the request before effects; it did not execute a guest
+command or prove graphical success. No new paid/live Codex invocation occurred.
+This is an observed improvement, not a guarantee against future hallucinations.
+
+Changes are host metadata/prompt/discovery presentation only: no native rebuild,
+new tool, permission expansion, altered policy or process-lifecycle change.
+Existing running hosts retain old instructions until restarted. Preserve active
+sessions when arranging that restart. Detailed causes, failures and commands are
+recorded in LESSONS.md. No commit or push requested for this correction.
+A fresh corrected host was started on loopback 5682 with the same bounded profile,
+experimental policy and development budgets. Direct 9P discovery verified the
+new command-policy text, complete examples and host-shell=false metadata; the
+probe conversation was closed. The existing 5681 conversation/desktop was left
+running. No native client or new window was started on 5682 by this host check.
+
+## Gerard startup networking option (2026-10-24)
+
+The user selected networking **when opening a new workspace**, rather than a
+runtime toggle. Implemented a native off/on startup prompt (default off), `/network`
+state display, host optional/disabled policy and fixed per-conversation selection.
+The choice freezes when native config is read, before executor registration;
+rejected changes preserve state. Both backends and human shells use the selected
+namespace. Networking-on projects configured guest `/net`, existing resolvers,
+and optional `/net.alt`; native TLS is local, not proxied fd commands. It does
+not change host web tools, expose additional Debian files or alter guest IP setup.
+
+Automated: **185 tests passed**, no skips, 16.164 seconds, using
+`python3 -m unittest discover -s tests -v`. Tests cover default/off/on, disabled
+policy, startup/configuration locking, invalid writes/offsets, isolation, reset
+retention, model-operation rejection, readiness metadata and distinct QIDs,
+alongside the established suite. `git diff --check` passed after edits.
+
+Native compile: actual 9front `6c` compiled updated executor and frontend sources.
+A bounded-namespace link failed because `/amd64/lib/libc.a` is deliberately absent;
+this was not counted as a successful link. The outer launcher remains responsible
+for the complete build. No library namespace expansion was made for this check.
+The updated host on 5683 preserves existing 5681/5682 sessions. The native rebuild,
+human startup choice and actual DNS/connection checks are pending the operator's
+new-client launch; no live networking success is claimed from metadata or mocks.
+No additional paid/model inference was needed for networking tests. No commit.

@@ -51,10 +51,50 @@ compiles the additional native executor; amd64/386 and the installed compiler,
 `rio`, `ramfs`, `srvfs`, `exportfs` and rc are required. Startup fails clearly
 rather than silently running commands in the outer desktop.
 
+When opening a bounded workspace Gerard asks:
+
+```text
+Workspace networking [off/on] (default off):
+```
+
+Enter **on** to give both backends and the human shell the launching guest's
+network at `/net`, including its connection server/name resolution. `/net.alt`
+is also included when present. Enter **off** or press Enter for an offline guest
+workspace. `/network` displays the selection. It is fixed for that workspace;
+open a new one to change it. Reset and backend switches retain the choice.
+Existing processes/workspaces are never silently granted networking.
+
+This is a Gerard startup option; no manual `srvfs`, `/n/netalt` or per-command
+bind is required. The launching outer guest namespace must already have
+configured networking and `/net/cs` (normally provided by the saved launcher).
+Missing prerequisites fail startup clearly. Both the host and native client must
+be updated; older clients default offline. A host administrator can disable the
+choice with `--guest-network-policy disabled` on `agentfs` or `tools.session`.
+Full-guest mode continues to inherit its namespace and reports inherited network
+access instead of presenting a misleading offline switch.
+
+Networking-on grants guest network access under the chosen identity, including
+network control files and guest-reachable private destinations. It is **not**
+filtered by the Debian web retrieval tool's public-destination policy. Host web
+credentials/authority do not change. Guest command downloads are not automatically
+recorded as verified sources by the host web-attribution subsystem; report their
+actual provenance. Networking-off applies to guest programs, independently of
+whether Debian web tools are enabled for a backend.
+
 Both Qwen and Codex discover the same `workspace` resource. Try:
 
 > Inspect your guest workspace, locate clock and its manual, then launch clock
 > in your rio. Also write guest-proof.txt and read it back. Leave the clock open.
+
+Workspace execution has **no per-program or “simple commands only” allowlist**.
+For example, `window winwatch` is a valid rc command to attempt there. The legacy
+`rio` resource's `new`/`new cat` formats apply only to that endpoint. The trusted
+catalog includes complete JSON examples; there is no tool named `workspace.run`.
+Ollama capability metadata distinguishes available guest shell execution from
+unavailable Debian shell access. An unavailable program/device should produce
+an actual lookup/execution error, not an invented authorization restriction.
+Previous assistant refusals do not define policy. `/reset` can clear stale model
+claims, but host instruction changes require restarting the Debian server.
 
 Use `/reset` before `/backend codex` or `/backend ollama`. Switching and reset
 retain the same workspace identity. Tool availability and the selected profile

@@ -75,6 +75,34 @@ class WorkspaceChannelTests(unittest.IsolatedAsyncioTestCase):
         values=[x.hex() if x else '-' for x in (exit_status,stdout,stderr)]
         c.acknowledge(owner,f'v1 {job} done {state} 234 {" ".join(values)} {int(cut)}'.encode())
 
+    async def test_network_startup_selection_is_bounded_and_locked(self):
+        cfg=WorkspaceConfig('bounded','/work')
+        c=WorkspaceBroker(cfg).channel()
+        self.assertEqual(c.networking()['selection'],'off')
+        self.assertNotIn(b'network on',WorkspaceBroker(cfg).channel().config_bytes())
+        c.select_network(True)
+        self.assertTrue(c.networking()['enabled'])
+        c.select_network(False)
+        self.assertFalse(c.networking()['enabled'])
+        c.select_network(True)
+        self.assertIn(b'network on\n',c.config_bytes())
+        with self.assertRaises(ValueError):c.select_network(False)
+        owner=object();c.claim(owner)
+        with self.assertRaisesRegex(ValueError,'startup choice'):c.select_network(False)
+        c.acknowledge(owner,f'v1 {c.identity} ready bounded 123 /srv/rio.glenda.123'.encode())
+        with self.assertRaises(ValueError):
+            await c.control({'op':'network','enabled':True},time.monotonic()+1)
+        self.assertFalse(c.broker.active)
+        c.disconnect(owner)
+        with self.assertRaises(ValueError):c.select_network(False)
+        disabled=WorkspaceBroker(WorkspaceConfig('bounded','/work',network_policy='disabled')).channel()
+        with self.assertRaisesRegex(ValueError,'host configuration'):disabled.select_network(True)
+        disabled.select_network(False)
+        full=WorkspaceBroker(WorkspaceConfig('full','/work')).channel()
+        self.assertEqual(full.networking()['selection'],'inherited')
+        with self.assertRaises(ValueError):full.select_network(False)
+        with self.assertRaises(ValueError):WorkspaceConfig('bounded','/work',network_policy='anything')
+
     async def test_framing_multiline_utf8_cwd_and_no_host_shell(self):
         broker,c,owner=self.make()
         result,packet=await self.runjob(c,owner,'echo café\ncat a | sort',cwd='/work/sub',seconds=7)
@@ -214,12 +242,12 @@ class WorkspaceWireTests(unittest.IsolatedAsyncioTestCase):
         return await asyncio.to_thread(self.resource.call,'resource_write',
             {'path':'resources/workspace/ctl','message':json.dumps(obj)},time.monotonic()+2)
 
-    async def native(self):
+    async def native(self, command='pwd; echo guest-proof'):
         # The actual 9P transport must preserve header/body offsets.
         header=await asyncio.to_thread(self.executor.read,self.fd,0,128)
         fields=header.decode().split();n=int(fields[5]);m=int(fields[6])
         body=await asyncio.to_thread(self.executor.read,self.fd,128,n+m)
-        self.assertEqual(body[:n],b'pwd; echo guest-proof');self.assertEqual(body[n:],self.cfg.cwd.encode())
+        self.assertEqual(body[:n],command.encode());self.assertEqual(body[n:],self.cfg.cwd.encode())
         token=fields[1]
         await asyncio.to_thread(self.executor.write,self.fd,f'v1 {token} launched {token} 234 0'.encode())
         return token
@@ -243,6 +271,36 @@ class WorkspaceWireTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(caps['workspace']['rio']['wsys'],'/srv/rio.glenda.123')
         self.assertNotIn('stdout',caps['workspace']['latest_job'])
 
+    async def test_native_network_choice_before_start_and_isolation(self):
+        broker=WorkspaceBroker(WorkspaceConfig('bounded','/usr/glenda/nueve'))
+        self.agent.workspaces=broker
+        sid=(await asyncio.to_thread(self.client.get,'clone')).decode().strip()
+        other=(await asyncio.to_thread(self.client.get,'clone')).decode().strip()
+        self.assertEqual(await asyncio.to_thread(self.client.get,f'{sid}/network'),b'optional off\n')
+        await asyncio.to_thread(self.client.put,f'{sid}/network',b'on')
+        self.assertEqual(await asyncio.to_thread(self.client.get,f'{sid}/network'),b'optional on\n')
+        self.assertIn(b'network on\n',await asyncio.to_thread(self.client.get,f'{sid}/workspace-config'))
+        self.assertEqual(await asyncio.to_thread(self.client.get,f'{other}/network'),b'optional off\n')
+        fd=await asyncio.to_thread(self.client.open,f'{sid}/network',1)
+        for data,offset in ((b'on; echo bad',0),(b'off',1)):
+            with self.assertRaises(RuntimeError):await asyncio.to_thread(self.client.write,fd,data,offset)
+        await asyncio.to_thread(self.client.clunk,fd)
+        request=await asyncio.to_thread(self.client.open,f'{sid}/request',17)
+        with self.assertRaises(RuntimeError):await asyncio.to_thread(self.client.put,f'{sid}/network',b'off')
+        await asyncio.to_thread(self.client.clunk,request)
+        ownerfd=await asyncio.to_thread(self.executor.open,f'{sid}/workspace',2)
+        identity=self.agent.get(sid).workspace.identity
+        await asyncio.to_thread(self.executor.write,ownerfd,f'v1 {identity} ready bounded 123 /srv/rio.glenda.123'.encode())
+        with self.assertRaises(RuntimeError):await asyncio.to_thread(self.client.put,f'{sid}/network',b'off')
+        self.agent.reset(self.agent.get(sid))
+        self.assertTrue(self.agent.get(sid).workspace.networking()['enabled'])
+        self.assertFalse(broker.active)
+        caps=json.loads(await asyncio.to_thread(self.client.get,f'{sid}/capabilities'))
+        self.assertTrue(caps['workspace']['networking']['enabled'])
+        self.assertIn('/net',caps['workspace']['networking']['paths'])
+        await asyncio.to_thread(self.executor.clunk,ownerfd)
+        for item in (sid,other):await asyncio.to_thread(self.client.put,f'{item}/ctl',b'close')
+
     async def test_disabled_workspace_has_explicit_empty_configuration(self):
         self.agent.workspaces=None
         sid=(await asyncio.to_thread(self.client.get,'clone')).decode().strip()
@@ -252,13 +310,81 @@ class WorkspaceWireTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_executor_lease_and_qids_remain_distinct(self):
         connection=Connection(self.agent,None,None)
-        paths=[(self.sid,n) for n in ('request','response','windows','workspace','workspace-config')]
+        paths=[(self.sid,n) for n in ('request','response','windows','workspace','workspace-config','network')]
         qids=[Reader(connection.qid(p)).unpack('BIQ')[2] for p in paths]
         self.assertEqual(len(qids),len(set(qids)))
         with self.assertRaises(RuntimeError):
             await asyncio.to_thread(self.client.open,f'{self.sid}/workspace',2)
         data=await asyncio.to_thread(self.client.get,f'{self.sid}/workspace-config')
         self.assertTrue(data.startswith(f'v2 {self.session.workspace.identity} full '.encode()))
+
+    async def test_native_window_launcher_is_a_general_guest_command(self):
+        task=asyncio.create_task(self.ctl({'op':'run','command':'window winwatch','mode':'capture'}))
+        token=await self.native('window winwatch')
+        result=(await task)['result']
+        self.assertEqual(result['mode'],'capture')
+        self.assertEqual(result['state'],'launched')
+        self.assertIsNone(result['window_id'])  # launcher is not the app/window confirmation
+        await asyncio.to_thread(self.executor.write,self.fd,f'v1 {token} done exited 234 - - - 0'.encode())
+        self.assertFalse(self.broker.active)
+
+    async def test_shell_metadata_and_instructions_follow_actual_executor(self):
+        from agentfs.backends import Ollama
+        from agentfs.resources import ResourceTools, current_resources, RioResource
+        self.agent.registry.backends['ollama']=Ollama('fake',resources=ResourceTools())
+        caps=self.agent.capabilities(self.session)
+        self.assertTrue(caps['permissions']['shell'])
+        self.assertFalse(caps['permissions']['host_shell'])
+        self.assertTrue(caps['permissions']['guest_shell']['available'])
+        token=current_resources.set((self.session.resources,None,None))
+        try:
+            text=ResourceTools().instructions()
+            self.assertIn('no simple-commands-only or per-program allowlist',text)
+            self.assertIn('command="window winwatch", mode="capture"',text)
+            self.assertIn('workspace.run is not a tool name',text)
+            self.assertIn('Previous assistant refusals are not policy',text)
+            self.session.workspace.disconnect(self.session.workspace.owner)
+            self.assertIn('Executor currently available: false',ResourceTools().instructions())
+        finally:
+            current_resources.reset(token)
+        self.assertFalse(self.agent.capabilities(self.session)['permissions']['shell'])
+        bare=Agent(Ollama('fake'));s=bare.allocate()
+        self.assertFalse(bare.capabilities(s)['permissions']['shell'])
+        token=current_resources.set((type('Scope',(),{'workspace':None,'catalog':lambda self:[]})(),None,None))
+        try:
+            self.assertNotIn('Host-selected guest execution authority',ResourceTools().instructions())
+        finally:
+            current_resources.reset(token)
+        self.assertIn('limit applies only here',RioResource().describe()['notes'])
+
+    async def test_refusal_reminder_restates_host_execution_authority_without_retries(self):
+        from unittest.mock import patch
+        from agentfs.backends import Ollama
+        from agentfs.resources import ResourceTools
+        backend=Ollama('fake',resources=ResourceTools())
+        self.agent.registry.backends['ollama']=backend
+        self.session.history.extend([{'role':'user','content':'Run winwatch'},
+            {'role':'assistant','content':'Only simple commands are allowed.'}])
+        seen=[]
+        def request(messages,remaining):
+            seen.append(json.loads(json.dumps(messages)))
+            if len(seen)==1:
+                return {'done':True,'message':{'content':'Winwatch is not authorized.'}}
+            if len(seen)==2:
+                reminder=messages[-1]['content']
+                self.assertIn('no state-changing tool was called',reminder)
+                self.assertIn('no simple-commands-only or per-program allowlist',reminder)
+                self.assertIn('resource_write',reminder)
+                return {'done':True,'message':{'tool_calls':[{'function':{'name':'resource_write','arguments':{
+                    'path':'resources/workspace/ctl','message':json.dumps({'op':'run','command':'window winwatch','mode':'capture'})}}}]}}
+            return {'done':True,'message':{'content':'The guest launcher exited successfully.'}}
+        with patch.object(backend,'_request',side_effect=request):
+            task=asyncio.create_task(asyncio.to_thread(self.client.ask,self.sid,"run the command 'window winwatch'"))
+            token=await self.native('window winwatch')
+            await asyncio.to_thread(self.executor.write,self.fd,f'v1 {token} done exited 234 - - - 0'.encode())
+            await task
+        self.assertEqual(len(self.session.workspace.jobs),1)
+        self.assertEqual(len(seen),3)
 
     async def test_actual_ollama_adapter_dispatches_workspace_protocol(self):
         from unittest.mock import patch
@@ -286,6 +412,7 @@ class WorkspaceWireTests(unittest.IsolatedAsyncioTestCase):
                 f'v1 {token} done exited 234 - 67756573742d70726f6f660a - 0'.encode())
             self.assertIn('Guest operation completed',await task)
         self.assertIn('9front guest',records[0][0]['content'])
+        self.assertIn('no simple-commands-only or per-program allowlist',records[0][0]['content'])
         self.assertFalse(self.broker.active)
 
     async def test_web_policy_uses_current_user_authority_for_guest_execution(self):
@@ -331,7 +458,9 @@ class WorkspaceWireTests(unittest.IsolatedAsyncioTestCase):
         from agentfs.resources import ResourceTools
         fake=FakeCLI();self.addCleanup(fake.close)
         executable=fake.script('''
-            sys.stdin.read()
+            prompt=sys.stdin.read()
+            assert 'no simple-commands-only or per-program allowlist' in prompt
+            assert 'workspace.run is not a tool name' in prompt
             config={}
             for i,arg in enumerate(sys.argv[:-1]):
                 if arg=='-c' and sys.argv[i+1].startswith('mcp_servers.nueve.'):

@@ -81,6 +81,40 @@ selectbackend(char *name)
 	return wrote == n ? 0 : -1;
 }
 
+/* Human startup selection; never sent to the model as a request. */
+int
+choosenetwork(Biobuf *input)
+{
+	char state[96], *fields[3], *line, *choice;
+	int fd, n;
+	fd=agentopen("network",OREAD);
+	if(fd<0)return 0; /* older host */
+	n=read(fd,state,sizeof state-1);close(fd);
+	if(n<0)return -1;
+	if(n==0){werrstr("empty networking configuration");return -1;}state[n]=0;
+	if(tokenize(state,fields,3)!=2){werrstr("invalid networking configuration");return -1;}
+	if(strcmp(fields[0],"optional")!=0){
+		print("Guest networking: %s (%s)\n",fields[1],fields[0]);
+		return 0;
+	}
+	alarm(0); /* wait for the human, not a network operation */
+	for(;;){
+		print("Workspace networking [off/on] (default off): ");
+		line=Brdstr(input,'\n',1);
+		if(line==nil){werrstr("networking selection cancelled");return -1;}
+		choice=line[0]?line:"off";
+		if(strcmp(choice,"on")==0 || strcmp(choice,"off")==0)break;
+		free(line);print("Enter on or off.\n");
+	}
+	alarm(15000);
+	fd=agentopen("network",OWRITE);
+	if(fd<0){free(line);return -1;}
+	n=strlen(choice);
+	if(write(fd,choice,n)!=n){close(fd);free(line);return -1;}
+	close(fd);print("Guest networking: %s (selected for this workspace)\n",choice);
+	free(line);return 0;
+}
+
 void
 interrupted(void*, char *message)
 {
@@ -120,8 +154,14 @@ main(int argc, char **argv)
 	if(id[n-1] == '\n')
 		id[n-1] = 0;
 	print("Gerard conversation %s; /reset clears history, /quit exits\n", id);
-	print("/backends lists names; /backend shows capabilities; /backend NAME selects\n");
+	print("/backends lists names; /backend shows capabilities; /backend NAME selects; /network shows networking\n");
 	showbackend();
+	Binit(&input,0,OREAD);
+	if(choosenetwork(&input)<0){
+		fprint(2,"Gerard networking selection: %r\n");
+		alarm(5000);
+		control("close");exits("network selection failed");
+	}
 	if(startworkspace()<0){
 		control("close");
 		exits("workspace startup failed; no outer-desktop fallback");
@@ -130,7 +170,6 @@ main(int argc, char **argv)
 	if(!console)
 		surfacestartup(root, id);
 	alarm(0);
-	Binit(&input, 0, OREAD);
 	for(;;){
 		print("you> ");
 		line = Brdstr(&input, '\n', 1);
@@ -164,6 +203,11 @@ main(int argc, char **argv)
 			alarm(0);
 			free(line);
 			continue;
+		}
+		if(strcmp(line,"/network")==0 || strncmp(line,"/network ",9)==0){
+			if(showfile("network",0)<0)fprint(2,"Gerard networking: %r\n");
+			print("Networking is selected when opening a workspace; open a new workspace to change it.\n");
+			alarm(0);free(line);continue;
 		}
 		if(strcmp(line, "/reset") == 0){
 			if(control("reset") < 0)

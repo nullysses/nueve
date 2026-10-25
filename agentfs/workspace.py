@@ -20,8 +20,11 @@ class WorkspaceConfig:
     output_bytes: int = 1024
     max_jobs: int = 4
     services: tuple = ()
+    network_policy: str = 'optional'
 
     def __post_init__(self):
+        if self.network_policy not in ('optional', 'disabled'):
+            raise ValueError('guest network policy must be optional or disabled')
         if self.mode not in ('bounded', 'full') or not self.valid_path(self.cwd):
             raise ValueError('workspace requires bounded/full and an absolute guest cwd')
         if self.cwd == '/' and self.mode == 'bounded':
@@ -59,6 +62,8 @@ class WorkspaceConfig:
     def describe(self):
         return {'profile': self.mode, 'cwd': self.cwd, 'execution_host': '9front guest',
                 'shell': 'rc',
+                'network_policy': 'inherited' if self.mode == 'full' else self.network_policy,
+                'command_policy': 'general rc commands and installed programs within the selected namespace; no per-program allowlist',
                 'filesystem': {'persistent_writes': self.cwd if self.mode == 'bounded' else 'chosen guest identity permissions',
                                'scratch': 'private mutable RAMfs root and /tmp' if self.mode == 'bounded' else 'inherited guest namespace'},
                 'device_policy': ('inner rio input/control, shared draw and null; read-only clock/user/random; configured extras; raw drivers masked'
@@ -93,16 +98,40 @@ class WorkspaceChannel:
         self.owner = None
         self.ready = None
         self.pending = None
+        self.network_enabled = False
+        self.config_frozen = False
         self.changed = asyncio.Event()
         self.jobs = {}
         self.closed = False
         self.lost = False
 
     def config_bytes(self):
+        self.config_frozen = True
         c = self.broker.config
         return (f'v2 {self.identity} {c.mode} {c.cwd} {c.seconds} {c.output_bytes} {c.max_jobs}\n' +
                 ''.join(f'{access} {path}\n' for path, access in c.devices) +
-                ''.join(f'service {access} {source} {dest}\n' for source, dest, access in c.services)).encode()
+                ''.join(f'service {access} {source} {dest}\n' for source, dest, access in c.services) +
+                ('network on\n' if self.network_enabled else '')).encode()
+
+    def networking(self):
+        policy = 'inherited' if self.broker.config.mode == 'full' else self.broker.config.network_policy
+        return {'policy': policy, 'enabled': policy == 'inherited' or self.network_enabled,
+                'selection': 'inherited' if policy == 'inherited' else 'on' if self.network_enabled else 'off',
+                'locked': bool(self.config_frozen or self.owner or self.ready or self.lost or self.closed),
+                'paths': ['/net', '/net.alt (when present)'] if policy == 'inherited' or self.network_enabled else [],
+                'scope': 'chosen guest identity network access; host web-tool destination filters do not apply',
+                'change': 'choose before opening a new workspace; existing workspaces are unchanged'}
+
+    def select_network(self, enabled):
+        if type(enabled) is not bool:
+            raise ValueError('network selection requires on or off')
+        if self.config_frozen or self.owner or self.ready or self.lost or self.closed or self.jobs or self.pending:
+            raise ValueError('networking is a startup choice; open a new workspace to change it')
+        if self.broker.config.mode == 'full':
+            raise ValueError('full guest mode inherits networking; use bounded mode for an offline choice')
+        if enabled and self.broker.config.network_policy == 'disabled':
+            raise ValueError('guest networking is disabled by host configuration')
+        self.network_enabled = enabled
 
     def claim(self, owner):
         if self.closed or self.lost or self.owner is not None:
@@ -151,7 +180,7 @@ class WorkspaceChannel:
                 if k in latest:
                     latest[k] = latest[k][:768]
         return {'workspace_id': self.identity, 'available': bool(self.ready and self.owner and not self.lost and not self.closed),
-                'environment': self.broker.config.describe(), 'rio': self.ready,
+                'environment': self.broker.config.describe(), 'rio': self.ready, 'networking': self.networking(),
                 'jobs': summaries, 'latest_job': latest,
                 'reserved_jobs': sum((self.identity, j) in self.broker.active for j in self.jobs),
                 'global_reserved_jobs': len(self.broker.active)}
@@ -315,10 +344,15 @@ class WorkspaceResource:
         return {'description': 'General guest-native rc execution in this conversation\'s selected nested-rio workspace',
                 **self.broker.config.describe(), 'write_semantics': 'control_message',
                 'read_semantics': 'workspace and job state',
-                'accepted_formats': ['JSON: {"op":"run","command":"rc pipeline","mode":"capture|window"}',
+                'accepted_formats': ['JSON: {"op":"run","command":"rc pipeline","mode":"capture"}',
+                                     'JSON: {"op":"run","command":"program and arguments","mode":"window"}',
                                      'JSON: {"op":"status","job":"JOB_ID"}',
                                      'JSON: {"op":"cancel","job":"JOB_ID"}'],
-                'notes': 'Commands run in 9front, never Debian. Launch is not exit or verified effect. '
+                'examples': [{'message': json.dumps({'op':'run','command':'window winwatch','mode':'capture'}),
+                              'effect': 'Run this native guest launcher; the program name needs no separate allowlist entry'},
+                             {'message': json.dumps({'op':'run','command':'winwatch','mode':'window'}),
+                              'effect': 'Launch the program directly in a supervised interactive window'}],
+                'notes': 'The command field accepts general rc commands, not an enum of approved program names. Commands run in 9front, never Debian. Launch is not exit or verified effect. '
                          'Read status/result to inspect job IDs, stdout/stderr and exit status; use commands to read back effects. '
                          'Use window mode for graphical/interactive programs, capture mode for manuals and pipelines. '
                          'For interactive window programs report launch and leave them running; do not wait for the human to close them. '

@@ -169,12 +169,14 @@ def workspace_arguments(args):
     services = tuple(tuple(value.split(':')) for value in args.guest_service)
     try:
         WorkspaceConfig(args.guest_workspace, '/usr/glenda/nueve', devices,
-                        args.guest_seconds, args.guest_output_bytes, args.guest_jobs, services)
+                        args.guest_seconds, args.guest_output_bytes, args.guest_jobs, services,
+                        network_policy=getattr(args, 'guest_network_policy', 'optional'))
     except (ValueError, TypeError) as exc:
         raise ValueError(f'invalid guest workspace configuration: {exc}') from None
     result = ['--guest-workspace', args.guest_workspace, '--guest-cwd', '/usr/glenda/nueve',
               '--guest-seconds', str(args.guest_seconds), '--guest-output-bytes', str(args.guest_output_bytes),
-              '--guest-jobs', str(args.guest_jobs)]
+              '--guest-jobs', str(args.guest_jobs),
+              '--guest-network-policy', getattr(args, 'guest_network_policy', 'optional')]
     for value in args.guest_device:
         result += ['--guest-device', value]
     for value in args.guest_service:
@@ -256,6 +258,7 @@ def main():
     p.add_argument('--budget-preset', choices=('standard', 'development'), default='development')
     p.add_argument('--guest-workspace', choices=('bounded', 'full', 'none'), default='bounded',
                    help='selected guest environment; none retains the original desktop client')
+    p.add_argument('--guest-network-policy', choices=('optional', 'disabled'), default='optional')
     p.add_argument('--guest-device', action='append', default=[], help='/dev/NAME:read|readwrite (bounded)')
     p.add_argument('--guest-service', action='append', default=[], help='/srv/NAME:/n/NAME:read|readwrite (bounded)')
     p.add_argument('--guest-seconds', type=int, default=300)

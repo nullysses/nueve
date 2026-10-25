@@ -1162,3 +1162,111 @@ A prior failed copy followed by an old-source compilation was not counted as
 final-source verification. Use conditional chaining and check the terminal job's
 stderr/exit status, not only the last command or launch receipt. Build directory
 6062 is historical, not a future configuration value.
+
+## 2026-10-24: general execution mistaken for a command allowlist
+
+The native client showed Qwen refusing `window winwatch` as unauthorized, with
+`Runtime: []`. The active 5681 conversation's host-owned workspace record was
+ready (bounded, dc248950…, actual rio .7271); its request bytes were exactly
+`run the command 'window winwatch'`. This was a model refusal before dispatch,
+not a guest/runtime rejection. The user later reported successfully persuading
+it to run the window, while it continued inventing restrictions.
+
+Presentation problems: `Ollama.capabilities()` still declared `shell: false`
+without distinguishing guest vs host, the legacy `RioResource.describe()` said
+“No arbitrary command runs” without clearly scoping that to its own endpoint,
+and the workspace catalog described formats with placeholders rather than full
+control examples. A 4B model treated those formats as allowed program names.
+
+Corrections in `agentfs/{backends,protocol,resources,workspace}.py`: derive
+per-session guest-shell availability from readiness, keep host shell false,
+scope legacy restrictions locally, state general rc authority, and publish exact
+JSON examples through the existing shared resource interface. The existing
+one-shot no-action reminder repeats this trusted information, never performs a
+command itself and never retries a delivered/uncertain operation. Guest paths,
+mount pins, strict/experimental policy, output/deadline/capacity and credentials
+are unchanged. No `workspace.run` function or per-application tool was introduced.
+
+Evidence and limitations:
+
+- Host-submitted `python3 /tmp/gerard-exec.py 5681 2 'window winwatch'` returned
+  launcher job 08f7fb85…, exited with empty successful status and no diagnostics.
+  That alone was not proof of a graphical effect. The old full-mode inspection
+  executor was unavailable; no broad namespace access was added to repair it.
+  The user's successful-window report is separate visual evidence.
+- `ollama list` identified `qwen3:4b-instruct-2507-q4_K_M`. A tool-choice probe
+  supplied the real shared prompt/schema plus a simulated ready namespace and
+  stale assistant refusal. The first prompt-only clarification still refused
+  after `resource_list`. Do not count that as a successful fix.
+- After exact control examples and the authority reminder, the same local-model
+  probe chose `resource_write` with path `/1/resources/workspace/ctl` and message
+  `{"op":"run","command":"window winwatch","mode":"capture"}`. The harness
+  intercepted effects: no guest command, window or file mutation was dispatched.
+  This establishes a tool decision, not completed guest execution or universal
+  model reliability. No paid inference was used.
+- Regressions run with `python3 -m unittest discover -s tests -v` cover real 9P
+  forwarding of the literal command, accurate ready/disconnected/disabled
+  metadata, scoped legacy guidance, delivered Ollama/fake-Codex instructions,
+  and the existing bounded reminder recovering from a stale false refusal with
+  exactly one delivered command. Never rewrite earlier history as if it had
+  contained correct evidence. Restart the host to load changed instructions;
+  do not silently kill active clients to achieve that.
+
+Apply this lesson when the model confuses document/control-format restrictions
+with general configured execution. Inspect actual runtime records first. Missing
+programs/devices and real namespace failures remain possible; neither prompts
+nor a successful launcher establish an application's state.
+
+## 2026-10-24: networking as a Gerard workspace startup choice
+
+The user clarified that the desired capability was guest networking in Gerard,
+not an exposed alternate network directory or another host-only recipe. They
+selected **“Choose networking when opening a new workspace.”** Accordingly the
+client asks `Workspace networking [off/on] (default off):` before launching rio.
+`/network` reports the fixed selection; it does not hot-modify existing processes.
+
+Host policy allows optional selection or disables it. A per-conversation network
+file accepts exact on/off before startup. Reading workspace-config freezes the
+selection before native code consumes it, rather than waiting for later executor
+registration. Guest tool calls cannot change the setting. Reset/backend switches
+retain it; networking-off remains the default. Full guest mode inherits networking.
+
+Native mechanism: use the launching guest's configured `/net` including `/net/cs`
+and any mounted DNS service, plus `/net.alt` if present. No per-command binds or
+IP reconfiguration are performed. Each workspace owns its scoped srvfs providers;
+its native gate reapplies those mounts to human shells and agent commands.
+Missing `/net/tcp/clone` or `/net/cs` fails startup instead of reporting working
+networking. Guest networking reaches the guest identity's private/public
+addresses and control files; the host web-fetch destination filter does not
+apply to arbitrary guest programs. Do not describe this as public-only access.
+
+Important exception to exporting files blindly: installed `/sys/man/3/tls`
+documents `/net/tls/*/ctl` command `fd open-fd vers`. That integer refers to the
+caller's descriptor table. Proxying it through exportfs would use the server's
+fds, which is incorrect. Setup excludes `^/tls($|/)` with srvfs `-P` and native
+namespace code binds local `#a` at `/net` (and `/net.alt` when present) before raw
+driver restrictions. Native TLS keeps correct fd semantics without adding raw
+network-driver reopening. Installed `/sys/man/4/exportfs`, `/sys/man/3/ip`,
+`/sys/man/8/ndb`, `/sys/man/8/ipconfig`, `/sys/man/1/hget` and
+`/sys/man/2/pushtls` supplied syntax and behavior references.
+
+Automated command: `python3 -m unittest discover -s tests -v` passed 185 tests
+(16.164 seconds). New tests exercise initial off/on selection, freezing, host
+disable, full inheritance, model-op rejection, invalid writes/offsets, writer and
+startup guards, independent conversations, reset retention, metadata and QIDs.
+They use fake executors; they do not establish real guest connectivity.
+
+Native compile experiment: verified GuestFiles installed 13 sources in
+`/usr/glenda/nueve/gerard-network-build`. In the existing offline bounded
+workspace, `6c windows.c` and `6c workspace.c` succeeded; linking stopped at
+`cannot open file: /amd64/lib/libc.a`. That profile includes system headers but
+not link libraries. This is an actual namespace limitation, not a ban on building.
+Separate `6c gerard.c && 6c workspace-client.c` succeeded after installing the
+final frontend source. Full link/startup must run via the normal outer-shell
+launcher; no broader guest paths were exposed merely to make the test pass.
+
+The updated host was started on 5683 without replacing existing sessions. The
+operator was asked to run `srv -n tcp!10.0.2.2!5683 gerard-network /n/gerard-network`
+and `rc /n/gerard-network/chat.rc tcp!10.0.2.2!5683`, select on, and leave it idle
+for independent filesystem-driven DNS/connection checks. Until those checks
+complete, selected-on metadata and compilation are not live network evidence.

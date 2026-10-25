@@ -22,7 +22,7 @@ enum { Maxcmd=384, Maxout=1024, Maxjobs=8 };
 typedef struct Config Config;
 struct Config {
  char identity[33], profile[16], cwd[193], base[512], wsys[128];
- int seconds, output, jobs, version;
+ int seconds, output, jobs, version, network;
 };
 static Config cfg;
 static int channel=-1, stopped, cancelled, alarmed, keepproviders;
@@ -96,7 +96,7 @@ readconfig(char *text, int publish)
 {
  char *line,*next,*fields[9], file[600], devices[2048],services[2048];
  int n;
- devices[0]=services[0]=0;
+ devices[0]=services[0]=0;cfg.network=0;
  next=strchr(text,'\n');if(next)*next++=0;
  n=tokenize(text,fields,nelem(fields));
  if(n!=7 || (strcmp(fields[0],"v1") && strcmp(fields[0],"v2")) || strlen(fields[1])!=32)sysfatal("invalid workspace config");
@@ -112,6 +112,7 @@ readconfig(char *text, int publish)
  for(line=next;line && *line;line=next){
   next=strchr(line,'\n');if(next)*next++=0;
   n=tokenize(line,fields,5);
+  if(n==2 && !strcmp(fields[0],"network") && !strcmp(fields[1],"on")){cfg.network=1;continue;}
   if(n==4 && !strcmp(fields[0],"service")){
    n=strlen(services);snprint(services+n,sizeof services-n,"%s:%s:%s\n",fields[1],fields[2],fields[3]);continue;
   }
@@ -168,6 +169,11 @@ bounded(char *window)
  for(i=0;i<count;i++){
   if(mount(fds[i],-1,targets[i],MREPL|MCREATE,"")<0)fail("mount selected tree");
   close(fds[i]);free(targets[i]);
+ }
+ /* TLS fd commands must run in this process, not through an exportfs proxy. */
+ if(cfg.network){
+  if(bind("#a","/net",MBEFORE)<0)fail("native guest TLS device");
+  if(access("/net.alt",AEXIST)==0 && bind("#a","/net.alt",MBEFORE)<0)fail("alternate guest TLS device");
  }
  if(bind("#e","/env",MREPL|MCREATE)<0 || bind("#d","/fd",MREPL)<0)fail("private env/fd");
  if(bind("#s","/mnt/bootstrap",MREPL)<0)fail("temporary service lookup");
@@ -405,7 +411,7 @@ static void
 unpostproviders(void)
 {
  static char *owned[]={"root","bin","rc","lib","man","include","syslib","amd64","386","work","devread","devwrite",
-  "service1","service2","service3","service4","service5","service6","service7","service8"};
+  "service1","service2","service3","service4","service5","service6","service7","service8","net","netalt"};
  char p[256];int i;
  for(i=0;i<nelem(owned);i++){
   snprint(p,sizeof p,"/srv/gerard.%s.%s",cfg.identity,owned[i]);remove(p);
@@ -545,6 +551,7 @@ start(char *agentroot, char *session)
  snprint(binary,sizeof binary,"%s/workspace-setup.rc",cwd);path(file,sizeof file,"setup.rc");copyfile(binary,file,0400);
  putenv("GERARD_BASE",cfg.base);putenv("gerard_base",cfg.base);putenv("gerard_profile",cfg.profile);
  putenv("gerard_identity",cfg.identity);putenv("gerard_cwd",cfg.cwd);
+ putenv("gerard_network",cfg.network?"on":"off");
  wsys=getenv("wsys");if(!wsys)sysfatal("no invoking rio service");putenv("GERARD_OUTERWSYS",wsys);free(wsys);
  snprint(init,sizeof init,"exec %s/gate init %s %s",cfg.base,agentroot,session);putenv("GERARD_INIT",init);
  pid=rfork(RFPROC|RFFDG|RFNAMEG|RFENVG|RFNOTEG|RFNOWAIT);

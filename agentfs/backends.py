@@ -61,7 +61,7 @@ class Ollama:
                 "web": self.web.capabilities(self.policy.mode) if self.web else {"fetch": False, "search": False, "search_provider": None},
                 "windows": self.windows.capabilities() if self.windows else {"configured": False},
                 "resource_tools": self.resources.capabilities() if self.resources else {"configured": False},
-                "permissions": {"file_tools": bool(self.files), "shell": False, "web": bool(self.web)},
+                "permissions": {"file_tools": bool(self.files), "shell": False, "host_shell": False, "web": bool(self.web)},
                 "limits": limits}
 
     def chat(self, messages):
@@ -203,6 +203,7 @@ class Ollama:
                     "Past assistant confirmations and window IDs are not evidence of a new action. "
                     "If the current user requested an allowed action, perform it now using the discovered resource. "
                     "Otherwise answer without claiming a new action. "
+                    + self.resources.execution_instructions() +
                     f"The host policy is {self.policy.mode}; {self.budgets.tool_calls-calls} tool calls and "
                     f"{self.budgets.model_replies-round_index-1} model replies remain within the turn deadline. "
                     "Do not copy or invent host runtime records. Current user request: " +

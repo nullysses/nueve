@@ -91,4 +91,26 @@ for(index in 1 2 3 4 5 6 7 8){
 		echo $parts(3) /srv/$prefix.service$index >> $base/mounts
 	}
 }
+# Host-authorized startup choice; use the invoking guest's configured network.
+# Proxied TLS fd commands would resolve descriptor numbers in exportfs instead
+# of the calling program. Exclude that subtree and bind native TLS in C.
+if(~ $gerard_network on){
+	if(! test -e /net/tcp/clone || ! test -e /net/cs){
+		echo 'Networking requires configured /net/tcp/clone and /net/cs in the launching guest namespace.' >[1=2]
+		exit network-unavailable
+	}
+	echo '-^/tls($|/)' > $base/network-pattern
+	mkdir -p $root/net
+	srvfs -P $base/network-pattern $prefix.net /net
+	if(! ~ $status '')
+		exit network-export
+	echo /net /srv/$prefix.net >> $base/mounts
+	if(test -e /net.alt/tcp/clone){
+		mkdir -p $root/net.alt
+		srvfs -P $base/network-pattern $prefix.netalt /net.alt
+		if(! ~ $status '')
+			exit alternate-network-export
+		echo /net.alt /srv/$prefix.netalt >> $base/mounts
+	}
+}
 echo namespace-ready > $base/setup.ready
