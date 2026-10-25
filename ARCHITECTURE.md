@@ -1,5 +1,87 @@
 # Architecture
 
+## Native guest workspace and execution
+
+The host-selected `WorkspaceConfig` defines bounded/full, guest cwd, optional
+read/readwrite device/service projections and finite job/output limits.
+Standalone execution is opt-in; `tools.session` selects bounded by default and
+supports full or the legacy no-workspace path. This deliberately supersedes the
+old blanket prohibition on guest execution. It never grants Debian execution.
+
+`guest/workspace-client.c` starts a new native window running nested rio, waits
+for actual initialization, then sets the front-end's private `wsys` to the
+**new rio's actual `/srv/rio.USER.PID`**. Input remains in the original console;
+the existing Markdown viewer and legacy window executor use the new service.
+The prototype coordinates windows; it does not embed rio in a Gerard pane.
+`chat.rc` uses a private namespace/environment and builds the standalone native
+executor. `client.c` also isolates its environment so its wsys change does not
+alter the invoking shell.
+
+Rio launches `/bin/rc` for human/new-window processes. Only in this rio's private
+namespace, that path binds a trusted native rc gate. The gate invokes the saved
+real rc after installing the selected namespace and closing inherited extra
+fds. It handles both ordinary `rc` argv and rc script `#!` argv. The one initial
+startup command is consumed once; no window/process number from old logs is
+configuration. The supervisor retains its trusted cleanup namespace privately.
+
+Bounded setup (`guest/workspace-setup.rc`) starts cropped `srvfs`/`exportfs -R`
+providers and a private RAMfs root. C opens those fds, clears the inherited mount
+table with `RFCNAMEG`, mounts selected trees with required `MCREATE` flags,
+creates private env/fd mounts and exposes only the actual inner rio service.
+It then applies a one-way `#c/drivers` mask (`chdev & |deM`), retaining pipes,
+environment, descriptor duplication and 9P mounting, while denying raw root,
+service/proc/console/mouse-driver reopening. Read-only providers enforce rights
+even after unmount/bind attempts. Explicit `/srv/NAME` projections are reexported
+read-only or readwrite at `/n/NAME`. Mutable RAMfs is scratch; the only default
+persistent writable export is the verified guest subtree. A preflight checks
+mounts, writable scratch and real rc/program lookup before readiness.
+
+These are filesystem/device boundaries, **not** adversarial isolation of draw,
+processes or disk consumption. Rio shares draw, and its normal process-control
+facilities remain. Full mode deliberately inherits the selected identity's guest
+namespace and rights. Detached/new-rio-owned processes are not a whole-guest job
+quota. The configured namespace is reapplied for each command; child namespace
+changes do not persist. Both human shell and agent commands share files/rio.
+
+The backend-independent resource `workspace` reuses `resource_list/read/write`
+and Codex's existing MCP bridge. Its `ctl` accepts bounded run/status/cancel JSON;
+`status` exposes observable job state; `result` is the existing per-connection
+last-operation record. This is not the document FUSE bridge. A separate
+per-conversation ORDWR `workspace` fid leases the native executor; read-only
+`workspace-config` supplies trusted startup config. Read packets have a fixed
+128-byte version/token/length header followed by exact UTF-8 command/cwd bytes.
+Native acknowledgments correlate workspace/token/PID, separate launch from
+terminal state, and hex-frame bounded output. Completion events cannot clear
+another partially read packet. Duplicate delivered tokens do not execute twice.
+New assets and channel nodes have separate QID ranges; old QIDs remain stable.
+
+`WorkspaceBroker` shares job capacity across conversations/backends independently
+of inference capacity. Run reserves before delivery. Only confirmed terminal
+cleanup releases it; cancel receipt, caller deadline, close and disconnect do
+not. Retained owner fids may deliver cleanup proof even after conversation
+removal. Missing executors fail, disconnected identities cannot re-register,
+and unknown outcomes are never redelivered. Output/error bytes are absent from
+capability metadata; readable job state is tool data, never new authority.
+
+`guest/workspace.c` launches real guest rc processes, never text into cons.
+Capture uses null stdin, independent bounded stdout/stderr collectors and an
+exec-readiness pipe. Window mode creates a native window tied to its process and
+launches there. A supervisor checks exit plus the owned note group, kills via
+native `/proc/PID/ctl` on deadline/cancel, reaps, and reports unknown if cleanup
+cannot be established. Collector cleanup is bounded. Process launch/exit do not
+by themselves verify task effects. Detached processes remain a documented limit.
+The executor can accept later requests while an app is running. A watcher tracks
+the exact rio service, stops owned workers on closure and unposts only its own
+providers. Chat exit keeps human rio alive; transport loss quarantines uncertain
+capacity. No silent workspace replacement or automatic action retries occur.
+
+The existing Markdown renderer, raw snapshots, working animation, backend/history
+selection and strict/experimental rules remain separate. Runtime notices record
+job identity/state/control operation without copying stdout into assistant
+history. User intent gates experimental post-web execution; external text is
+untrusted. This is a conservative heuristic, not semantic command validation or
+prompt-injection immunity.
+
 ## Development session startup
 
 `tools.session` is a foreground host supervisor. It serializes startup with a
@@ -59,7 +141,7 @@ host records and the guest's confirmed operation results, never the renderer.
 Additional read-only build assets use a separate QID range starting at 16, leaving
 existing assets and backend-discovery QIDs unchanged. Setup reuse validates all
 assets, preventing an old server's static asset table from serving a new launcher
-that it cannot fully build. No backend transport or file authority is expanded.
+that it cannot fully build. The display layer itself adds no authority; the separately configured workspace execution resource is described above.
 
 ## Inspected baseline (2026-10-22)
 

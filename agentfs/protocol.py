@@ -7,6 +7,7 @@ from .registry import BackendRegistry
 from .windows import WindowBroker, current_window
 from .resources import ResourceScope, current_resources
 from .policy import TurnReport, current_report
+from .workspace import WorkspaceBroker
 
 MAX_REQUEST = 16384
 MAX_RESPONSE = 262144
@@ -30,11 +31,12 @@ class Session:
     windows: object = None
     resources: object = None
     runtime: object = None
+    workspace: object = None
 
 
 class Agent:
     def __init__(self, backend=None, timeout=120, max_sessions=64, max_jobs=2, ttl=1800,
-                 backends=None, default_backend=None, enable_windows=False, resources=None):
+                 backends=None, default_backend=None, enable_windows=False, resources=None, workspace=None):
         if backends is None:
             if backend is None:
                 raise ValueError("a backend is required")
@@ -48,6 +50,7 @@ class Agent:
         self.jobs = set()
         self.windows = WindowBroker() if enable_windows else None
         self.resources = resources
+        self.workspaces = (workspace if isinstance(workspace, WorkspaceBroker) else WorkspaceBroker(workspace)) if workspace else None
         self.resource_address = None
 
     @property
@@ -79,6 +82,11 @@ class Agent:
             result["windows"]["executor_connected"] = bool(s.windows and s.windows.owner is not None)
         if s.resources:
             result["resources"] = {"configured": True, "catalog": s.resources.catalog()}
+        if s.workspace:
+            result["workspace"] = s.workspace.snapshot()
+            result["permissions"] = dict(result.get("permissions", {}),
+                guest_shell={"configured": True, "available": result["workspace"]["available"],
+                             "execution_host": "9front", "interface": f"/{s.id}/resources/workspace/ctl"})
         if s.runtime:
             result['runtime'] = s.runtime.public()
         return result
@@ -101,8 +109,10 @@ class Agent:
         s = Session(self.next_id, backend=self.registry.default)
         if self.windows:
             s.windows = self.windows.channel()
+        if self.workspaces:
+            s.workspace = self.workspaces.channel()
         if self.resources:
-            s.resources = ResourceScope(self.resources, s.id, s.windows)
+            s.resources = ResourceScope(self.resources, s.id, s.windows, s.workspace)
         self.next_id += 1
         self.sessions[s.id] = s
         return s
@@ -205,6 +215,8 @@ class Agent:
         self.cancel(s)
         if s.resources:
             s.resources.closed = True
+        if s.workspace:
+            s.workspace.close()
         if s.windows:
             s.windows.close()
         self.sessions.pop(s.id, None)

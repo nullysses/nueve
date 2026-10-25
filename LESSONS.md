@@ -1032,3 +1032,133 @@ pinned source readback. The latest turn had no resource writes: the old result i
 proof of that earlier display, not fresh evidence for request 3. A consecutive
 snapshot regression was added. Copy/raw and all terminal-state appearances were
 not separately human-validated; keep their automated evidence distinct.
+
+## 2026-10-24: a native Gerard workspace and subsequent guest processes
+
+### Mechanism and applicable sources
+
+Use this when launching programs in a **new, explicitly selected** Gerard guest
+workspace. It does not change the earlier lesson about using an existing shell:
+`window` creates/launches a process; it does not feed an existing shell commands.
+The successful composition is a new outer window running nested rio, whose init
+records its actual `$wsys`. The frontend and executor then use that exact service.
+This is a coordinated-window prototype, not embedded pane composition.
+
+Installed sources were inspected through a separate read-only scoped export:
+`/sys/man/1/rio`, `/sys/man/4/rio`, `/sys/man/2/fork`, `/sys/man/2/bind`,
+`/sys/man/1/chdev`, `/sys/man/3/cons`, `/sys/man/6/namespace`, exec/wait/graphics;
+`/sys/src/cmd/rio/{rio,fsys,wctl,xfid,util}.c`, kernel
+`sysproc.c`, `chan.c`, `pgrp.c`, `devproc.c`, `devcons.c`, libc `getpid.c`,
+libauth `newns.c`, and installed `/rc/bin/window`. Online source references:
+[9front rio](https://git.9front.org/plan9front/plan9front/HEAD/sys/src/cmd/rio/f.html),
+[kernel port](https://git.9front.org/plan9front/plan9front/HEAD/sys/src/9/port/f.html),
+[manual tree](https://git.9front.org/plan9front/plan9front/HEAD/sys/man/f.html).
+`/sys/man/1/window`, `/sys/man/2/rfork` and `/sys/man/2/namespace` did **not**
+exist here; `window` is in rio(1), rfork in fork(2), namespace syscalls in bind(2).
+
+The operator started `.gerard-man-export.rc` (outside model tools). It used
+`srvfs -R` for manuals/source, bound those providers in `.gerard-inspect`, and
+exported only that scoped tree to the inspection bridge. Killing Gerard did not
+stop this export. The Linux inspection mount was `.runtime/inspect`; an attempted
+create under its manual tree failed. These were independent of chat/inference.
+
+### Experiments, failures and corrections
+
+| Experiment | Observation and correction |
+| --- | --- |
+| `window -m -dx 900 -dy 650 rio -i 'echo $wsys > /usr/glenda/nueve/.gerard-inner-wsys; window -m rc'` then `echo manual-native-proof; stats` in the inner shell | Human confirmed keyboard/mouse, stats and resizing. Inner `/srv/rio.glenda.3062` differed from outer `.338`; these are historical observations only. |
+| RFCNAMEG vs RFNOMNT | A clean mount table plus cropped providers worked. RFNOMNT blocks needed GUI mounts and retains special device exceptions; it was not used as the boundary. Native one-way `chdev & \|deM` supplies raw-driver restrictions after mounting. |
+| Writable providers mounted without MCREATE | Guest create/env writes failed. Add MCREATE at writable mount/env boundaries; read-only exportfs still denies writes. Fail startup on preflight errors. |
+| Creating `/dev/null` after draw/device union | Creation selected the wrong server. Make/pin the placeholder before overlaying device directories. |
+| `putenv("path", ". /bin")` | A scalar is not an rc list: commands were not found and one test created an empty file. Use `/bin`; invoke local programs with `./program`. An empty created file is a partial effect, not a successful workflow. |
+| Nested launch copied `/bin/rc` | That pathname can be the outer Gerard gate. Preserve the actual real interpreter through `GERARD_REALRC` and frontend startup before copying it. |
+| Gate dispatched only argv0 `rc` | Installed `window` is an rc script and #! preserves script argv0. Route interpreter/script invocation through the gate; only explicit workspace executable roles bypass it. |
+| Completion acknowledgment cleared an unrelated partial request | Repeated native requests could re-execute a stale packet. Only the matching launch/cancel acknowledgment invalidates that packet; unsolicited terminal events do not. Native duplicate-token guard and real-wire regression added. Never retry an uncertain earlier effect. |
+| Proc args ownership checked as bare command text | Native proc args include `[gerard-job TOKEN]`; match the actual suffix before sending worker cancellation. |
+| Automatic launch before selected profile was usable | Add a scratch-create/remove plus `whatis rc` preflight before readiness. Hide preflight stdout from rio drawing. |
+| Assumed `/sys/man/1/stats` | Missing; discover the actual `/sys/man/8/stats` section using `for(page in /sys/man/*/stats) { echo $page; sed -n 1,18p $page }`. |
+| Direct isolated supervisor launch inside a 15-second captured job | Did not become ready before its supervised deadline; no successful workspace was claimed. A separate native client launched through the proven chat launcher provided the lifecycle test. No uncertain operation was automatically resubmitted. |
+
+### Reproducible native verification
+
+With a host configured for bounded mode, `/dev/osversion:read` and
+`/srv/gerard-man-ro:/n/manuals:read`, submit the following rc command strings as
+JSON `run` operations on the discovered `resources/workspace/ctl`, inspect the
+returned job ID via JSON `status`, and independently read workspace files over
+the existing pinned bridge. Each command gets a fresh selected namespace.
+
+```rc
+pwd; echo bounded-proof > gerard-bounded-final.txt; cat gerard-bounded-final.txt; cat /dev/osversion; ls /n/manuals/1/rio
+ls '#c/kmesg' '#s' '#p' '#/'
+echo denied-proof > /bin/.gerard-denial
+echo denied-proof > /n/manuals/.gerard-denial
+cat /dev/sysname > /dev/sysname
+unmount /; ls /usr/glenda/nueve; ls '#s' '#/'
+pwd; cat gerard-bounded-final.txt; cat /n/manuals/1/rio
+echo one >> gerard-repeat-final.txt
+echo two >> gerard-repeat-final.txt
+cat gerard-repeat-final.txt
+```
+
+The first command succeeded; forbidden drivers and creates were denied. Readonly
+sysname rejected even writing its original value. Unmounting the child root
+removed its programs/env, rather than revealing the original root; the next
+command got the selected environment again. Large manual output was explicitly
+truncated to 1024 captured bytes. Independent pinned reads returned
+`bounded-proof\n` and exactly `one\ntwo\n`. One test-helper used a nonexistent
+Python `GuestFiles.read`; the corrected independent verification used
+`execute('guest_read', {'path': ...})`, without rerunning mutations.
+
+`run` of `sleep 5` with `seconds:1` reported timedout; `sleep 30` followed by
+explicit job cancel first reported cancel_requested, then cancelled. Both PID
+6319 and 6323 were absent on independent full-guest `/proc` inspection, and
+bounded workspace reservations returned to zero. Full guest `ls '#c/kmesg'`
+succeeded where bounded denied it.
+
+A generic window-mode command
+`echo Gerard-native-clock-test > /dev/label; clock` launched process 6333,
+window 3 in actual `/srv/rio.glenda.6092`, workspace `71b82074…`. Independent
+`grep rio.glenda.6092 /proc/6333/ns` showed its exact inner mount. The user
+confirmed **clock, shell, input and resizing work**. The earlier full-mode stats
+launch had placement evidence but only an “I assume” visual answer; do not count
+that as visual confirmation. The integrated bounded clock is the visual proof.
+
+Both real Qwen and Codex independently executed guest rc create/read pipelines
+in the same full-guest workspace `614fd758…`/rio `.5399`, resetting between model
+switches. Host-submitted 9P turns, not human-typed questions, drove these checks.
+Pinned reads verified `ollama-guest-proof\n` and `codex-guest-proof\n`; see
+VALIDATION.md. No Debian shell stood in for guest execution.
+
+A separate native lifecycle client (workspace `d7b6c6ee…`, rio `.6400`, container
+17) launched sleep PID6537. Closing only its conversation removed that process
+but kept `/srv/rio.glenda.6400`. Explicitly deleting that owned container through
+its parent rio then removed both that service and its projection root service.
+The user's working bounded desktop was left intact. IDs are evidence, never
+future cleanup targets; rediscover exact ownership before deleting anything.
+
+### Limits to carry forward
+
+Rio(4) says draw multiplexes itself; rio does not isolate it. Preserve native
+behavior and state this limit. A wsys service is not an execution API: our native
+executor forks/execs rc, while window mode supplies the window namespace.
+Supervised note-group limits do not cover deliberately detached/new-rio-owned
+applications, and do not impose a disk quota. Unknown disconnected work retains
+host capacity; restart does not prove its processes died. Human rio remains on
+chat exit. Do not silently recreate it, expand host permissions or infer task
+success from launch, exit, model prose or successful protocol writes alone.
+
+Final frontend compile lesson: a `srv` mounted in one captured command's private
+namespace does not exist in the next. Do not assume that `/n` mount persists;
+use the selected profile or expose an explicit service. For the last native
+source check, pinned GuestFiles installed `.gerard-final-workspace-client.c` and
+read it back exactly. The copied build source had inherited read-only permissions.
+The successful command was:
+
+```rc
+chmod u+w /tmp/gerard.6062/workspace-client.c && cp /usr/glenda/nueve/.gerard-final-workspace-client.c /tmp/gerard.6062/workspace-client.c && cd /tmp/gerard.6062 && 6c workspace-client.c
+```
+
+A prior failed copy followed by an old-source compilation was not counted as
+final-source verification. Use conditional chaining and check the terminal job's
+stderr/exit status, not only the last command or launch receipt. Build directory
+6062 is historical, not a future configuration value.

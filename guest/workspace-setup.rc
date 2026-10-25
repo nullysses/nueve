@@ -1,0 +1,94 @@
+#!/bin/rc
+# Trusted launch-time setup, invoked using the saved real rc, never model text.
+rfork ne
+if(~ $gerard_profile full)
+	exit ''
+base=$gerard_base
+prefix=gerard.$gerard_identity
+root=$base/root
+mkdir -p $root $base/devread $base/devwrite
+# The private rio binds its rc gate at /bin/rc. Export the original interpreter.
+bind $base/realrc /bin/rc
+if(! ~ $status '')
+	exit realrc
+ramfs -S $prefix.root -m $root
+if(! ~ $status '')
+	exit ramfs
+mkdir -p $root/bin $root/rc $root/lib $root/sys $root/sys/man $root/sys/include $root/sys/lib $root/amd64/include $root/386/include $root/mnt/wsys $root/mnt/devread $root/mnt/devwrite $root/mnt/bootstrap $root/n $root/dev $root/env $root/fd $root/srv $root/tmp $root^$gerard_cwd
+if(! ~ $status '')
+	exit directories
+echo / /srv/$prefix.root > $base/mounts
+fn readonly {
+	if(test -d $2){
+		srvfs -R $prefix.$1 $2
+		if(! ~ $status '')
+			exit readonly-export
+		echo $3 /srv/$prefix.$1 >> $base/mounts
+	}
+}
+readonly bin /bin /bin
+readonly rc /rc /rc
+readonly lib /lib /lib
+readonly man /sys/man /sys/man
+readonly include /sys/include /sys/include
+readonly syslib /sys/lib /sys/lib
+readonly amd64 /amd64/include /amd64/include
+readonly 386 /386/include /386/include
+srvfs $prefix.work $gerard_cwd
+if(! ~ $status '')
+	exit workspace-export
+echo $gerard_cwd /srv/$prefix.work >> $base/mounts
+fn device {
+	access=$1
+	source=$2
+	name=`{basename $source}
+	if(test -d $source)
+		mkdir -p $base/dev$access/$name
+	if not
+		echo -n > $base/dev$access/$name
+	bind $source $base/dev$access/$name
+	if(! ~ $status '')
+		exit device-bind
+}
+for(name in time bintime cputime user sysname random zero)
+	if(test -e /dev/$name)
+		device read /dev/$name
+# Additional device mappings come only from the host's selected configuration.
+# Native init writes literal access/path pairs; no command text is sourced.
+for(entry in `{cat $base/devices}){
+	# Entries are encoded as read:/dev/NAME or write:/dev/NAME.
+	parts=`{echo $entry | sed 's/:/ /'}
+	if(~ $#parts 2)
+		device $parts(1) $parts(2)
+	if not
+		exit device-format
+}
+srvfs -R $prefix.devread $base/devread
+if(! ~ $status '')
+	exit read-devices
+srvfs $prefix.devwrite $base/devwrite
+if(! ~ $status '')
+	exit write-devices
+echo /mnt/devread /srv/$prefix.devread >> $base/mounts
+echo /mnt/devwrite /srv/$prefix.devwrite >> $base/mounts
+services=`{cat $base/services}
+for(index in 1 2 3 4 5 6 7 8){
+	if(! ~ $#services 0){
+		entry=$services(1)
+		services=$services(2-)
+		parts=`{echo $entry | sed 's/:/ /g'}
+		if(! ~ $#parts 3)
+			exit service-format
+		mkdir -p $base/services-mount/$index $root^$parts(3)
+		if(! mount $parts(2) $base/services-mount/$index)
+			exit service-mount
+		if(~ $parts(1) read)
+			srvfs -R $prefix.service$index $base/services-mount/$index
+		if not
+			srvfs $prefix.service$index $base/services-mount/$index
+		if(! ~ $status '')
+			exit service-export
+		echo $parts(3) /srv/$prefix.service$index >> $base/mounts
+	}
+}
+echo namespace-ready > $base/setup.ready

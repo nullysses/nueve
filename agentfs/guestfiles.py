@@ -112,7 +112,10 @@ class GuestFiles:
                 "The mount is pinned; if it disappears or changes, operations fail and the "
                 "backend must be restarted after remounting. "
                 "Changes are immediate and not rolled back on error, timeout, or cancellation. "
-                "Read back files after writing; report actual tool results, never pretend success.")
+                "Read back files after writing; report actual tool results, never pretend success. "
+                "These are document-tool limits. A separately configured workspace resource can provide "
+                "guest-native rc execution in its selected namespace; discover its actual permissions. "
+                "Use guest paths in that resource's command field. Native Debian commands do not execute inside 9front.")
 
     def _parts(self, path):
         if not isinstance(path, str) or "\0" in path or ".." in PurePosixPath(path).parts:

@@ -13,6 +13,7 @@ from .web import WebTools
 from .windows import WindowTools
 from .resources import ResourceRegistry, ResourceTools
 from .policy import Policy, Budgets
+from .workspace import WorkspaceConfig, WorkspaceBroker, WorkspaceResource
 
 
 def discover_model():
@@ -56,6 +57,13 @@ async def main():
                    help="absolute Codex cwd (required without --guest-root; must match it in writable mode)")
     p.add_argument("--codex-cli", default=os.getenv("AGENT9_CODEX_CLI", "codex"),
                    help="Codex executable path or command name, without arguments")
+    p.add_argument('--guest-workspace', choices=('bounded', 'full'), help='explicit guest execution namespace; disabled unless selected')
+    p.add_argument('--guest-cwd', help='absolute guest execution working directory; defaults to --guest-path')
+    p.add_argument('--guest-device', action='append', default=[], help='/dev/NAME:read or :readwrite, bounded mode only')
+    p.add_argument('--guest-service', action='append', default=[], help='/srv/NAME:/n/NAME:read or :readwrite, bounded only')
+    p.add_argument('--guest-seconds', type=int, default=300)
+    p.add_argument('--guest-output-bytes', type=int, default=1024)
+    p.add_argument('--guest-jobs', type=int, default=4)
     args = p.parse_args()
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         p.error("timeout must be finite and positive")
@@ -65,6 +73,8 @@ async def main():
                                      generated_tokens=args.generated_tokens, context_tokens=args.context_tokens)
     except ValueError as exc:
         p.error(str(exc))
+    if not args.guest_workspace and (args.guest_cwd or args.guest_device or args.guest_service):
+        p.error('guest cwd/device/service configuration requires --guest-workspace')
     files = None
     if args.guest_root or args.guest_path:
         try:
@@ -73,10 +83,40 @@ async def main():
         except (OSError, ValueError, GuestMountError) as exc:
             p.error(str(exc))
     resources = None
+    workspace = None
     try:
         backends = {}
+        if args.guest_workspace:
+            if not files:
+                p.error('guest execution requires an explicitly verified --guest-root/--guest-path workspace')
+            devices = []
+            for value in args.guest_device:
+                if ':' not in value:
+                    p.error('guest device requires /dev/NAME:read or :readwrite')
+                devices.append(tuple(value.rsplit(':', 1)))
+            services = []
+            for value in args.guest_service:
+                parts = value.split(':')
+                if len(parts) != 3:
+                    p.error('guest service requires /srv/NAME:/n/NAME:read or :readwrite')
+                services.append(tuple(parts))
+            if args.guest_workspace == 'full' and (devices or services):
+                p.error('full-guest mode inherits guest identity permissions; device filters apply only in bounded mode')
+            cwd = args.guest_cwd or files.guest_path
+            if args.guest_workspace == 'bounded' and cwd != files.guest_path:
+                p.error('initial bounded profile cwd must match the verified --guest-path subtree')
+            workspace = WorkspaceBroker(WorkspaceConfig(args.guest_workspace, cwd, tuple(devices),
+                args.guest_seconds, args.guest_output_bytes, args.guest_jobs, services=tuple(services)), files=files)
         if args.resources_rio or args.resource_config:
             resources = ResourceRegistry.configure(args.resources_rio, files, args.resource_config)
+        if workspace:
+            if resources:
+                if 'workspace' in resources.resources:
+                    p.error('workspace resource name is reserved when guest execution is enabled')
+                resources.resources['workspace'] = WorkspaceResource(workspace)
+                resources = ResourceRegistry(resources.resources)
+            else:
+                resources = ResourceRegistry({'workspace': WorkspaceResource(workspace)})
         if (args.web_fetch or args.web_search or args.windows) and "ollama" not in [args.backend, *args.enable_backend]:
             p.error("web/window tools require a registered Ollama backend")
         web = WebTools(args.web_search, os.getenv("AGENT9_BRAVE_API_KEY")) if args.web_fetch or args.web_search else None
@@ -97,7 +137,7 @@ async def main():
                                         windows=WindowTools(files) if args.windows else None,
                                         resources=ResourceTools() if resources else None, policy=policy, budgets=budgets)
         agent = Agent(timeout=args.timeout, backends=backends, default_backend=args.backend,
-                      enable_windows=args.windows or args.resources_rio, resources=resources)
+                      enable_windows=args.windows or args.resources_rio, resources=resources, workspace=workspace)
         server = await serve(agent, args.host, args.port)
         logging.warning("agent9 listening on %s:%s default=%s backends=%s policy=%s tool_calls=%s model_replies=%s",
                         args.host, args.port, args.backend, ",".join(backends), policy.mode, budgets.tool_calls, budgets.model_replies)

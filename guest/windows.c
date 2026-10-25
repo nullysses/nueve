@@ -189,8 +189,8 @@ createwindow(char *wsys, int width, int height, int show, char *text, int length
 	return -1;
 }
 
-static void
-windowexecutor(int channel)
+void
+runwindows(int channel)
 {
 	char header[129], *fields[7], *wsys, *text, result[400], ack[512];
 	int n, width, height, length, i, show;
@@ -252,6 +252,7 @@ void
 startwindows(void)
 {
 	int fd, pid;
+	char *base, program[600], number[32];
 
 	fd = agentopen("windows", ORDWR);
 	if(fd < 0){
@@ -259,8 +260,16 @@ startwindows(void)
 		return; /* chat remains compatible with old/disabled servers */
 	}
 	pid = rfork(RFPROC|RFFDG|RFNAMEG|RFNOWAIT);
-	if(pid == 0)
-		windowexecutor(fd);
+	if(pid == 0){
+		base = getenv("GERARD_BASE");
+		if(base != nil){
+			snprint(program, sizeof program, "%s/gate", base);
+			snprint(number, sizeof number, "%d", fd);
+			execl(program, "workspace", "windows", number, nil);
+			exits("workspace window executor");
+		}
+		runwindows(fd);
+	}
 	close(fd);
 	if(pid < 0)
 		fprint(2, "Gerard cannot start rio executor: %r\n");

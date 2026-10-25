@@ -9,14 +9,14 @@ from pathlib import Path
 
 MSIZE = 65536
 DMDIR = 0x80000000
-FILES = ("request", "response", "status", "error", "ctl", "backend", "capabilities", "windows")
+FILES = ("request", "response", "status", "error", "ctl", "backend", "capabilities", "windows", "workspace", "workspace-config")
 ASSETS = {"client.c": Path(__file__).parent.parent / "guest/client.c",
           "chat.rc": Path(__file__).parent.parent / "guest/chat.rc",
           "export-workspace.rc": Path(__file__).parent.parent / "guest/export-workspace.rc",
           "start.rc": Path(__file__).parent.parent / "guest/start.rc",
           "windows.c": Path(__file__).parent.parent / "guest/windows.c",
           **{name: Path(__file__).parent.parent / "guest" / name for name in
-             ("surface.c", "surface.h", "viewer.c", "markdown.c", "markdown.h", "viewstate.c", "viewstate.h")}}
+             ("surface.c", "surface.h", "viewer.c", "markdown.c", "markdown.h", "viewstate.c", "viewstate.h", "workspace.c", "workspace.h", "workspace-client.c", "workspace-setup.rc")}}
 
 
 def pack(fmt, *values):
@@ -89,7 +89,7 @@ class Connection:
             number = 1
         elif path[0] in ASSETS:
             index = list(ASSETS).index(path[0])
-            number = 2 + index if index < 5 else 16 + index - 5
+            number = (2 + index if index < 5 else 16 + index - 5 if index < 12 else (1 << 40) + index)
         elif path == ("backends",):
             number = 8
         elif len(path) >= 2 and path[1] == "resources":
@@ -100,6 +100,8 @@ class Connection:
                            2 + sorted(scope.registry.resources).index(path[2])*4)
             if len(path) == 4:
                 number += {"ctl": 1, "status": 2, "result": 3}[path[-1]]
+        elif len(path) == 2 and path[-1] in ("workspace", "workspace-config"):
+            number = (1 << 47) + int(path[0])*2 + (path[-1] == "workspace-config")
         elif len(path) == 2 and path[-1] == "windows":
             number = (1 << 48) + int(path[0])
         else:
@@ -110,7 +112,7 @@ class Connection:
 
     def stat(self, path):
         directory = self.isdir(path)
-        mode = DMDIR | 0o500 if directory else (0o600 if path[-1] in ("request", "ctl", "backend", "windows") else 0o400)
+        mode = DMDIR | 0o500 if directory else (0o600 if path[-1] in ("request", "ctl", "backend", "windows", "workspace") else 0o400)
         if len(path) >= 2 and path[1] == "resources" and not directory:
             mode = 0o200 if path[-1] == "ctl" else 0o400
         body = pack("HI", 0, 0) + self.qid(path)
@@ -124,6 +126,8 @@ class Connection:
         return self.fids[number]
 
     def release(self, fid):
+        if fid.session is not None and fid.path[-1:] == ("workspace",) and fid.session.workspace:
+            fid.session.workspace.disconnect(fid)
         if fid.session is not None and fid.path[-1] == "windows" and fid.session.windows:
             fid.session.windows.disconnect(fid)
         if fid.session is not None and fid.session.writer is fid:
@@ -255,7 +259,7 @@ class Connection:
                     or (mode & 16 and mode & 3 == 0)):
                 raise ValueError("invalid open mode")
             resource = len(fid.path) >= 2 and fid.path[1] == "resources"
-            writable = ((len(fid.path) == 2 and fid.path[-1] in ("request", "ctl", "backend", "windows"))
+            writable = ((len(fid.path) == 2 and fid.path[-1] in ("request", "ctl", "backend", "windows", "workspace"))
                         or (resource and len(fid.path) == 4 and fid.path[-1] == "ctl"))
             if resource:
                 if writable:
@@ -272,6 +276,10 @@ class Connection:
             elif fid.path and fid.path[0].isdigit():
                 s = self.agent.get(fid.path[0])
                 fid.session = s
+                if len(fid.path) == 2 and fid.path[-1] == "workspace":
+                    if mode != 2 or s.workspace is None:
+                        raise ValueError("guest workspace disabled or invalid mode")
+                    s.workspace.claim(fid)
                 if len(fid.path) == 2 and fid.path[-1] == "windows":
                     if mode != 2 or s.windows is None:
                         raise ValueError("rio executor disabled or invalid mode (requires ORDWR)")
@@ -333,6 +341,14 @@ class Connection:
                         if fid.snapshot is None:
                             fid.snapshot = await self.agent.result(s)
                         data = fid.snapshot
+                    elif name == "workspace-config":
+                        data = s.workspace.config_bytes() if s.workspace else b""
+                    elif name == "workspace":
+                        if fid.snapshot is None:
+                            if offset != 0:
+                                raise ValueError("workspace packet must start at offset zero")
+                            fid.snapshot = await s.workspace.read(fid)
+                        data = fid.snapshot
                     elif name == "windows":
                         if fid.snapshot is None:
                             if offset != 0:
@@ -361,7 +377,8 @@ class Connection:
             fid = self.fid(number)
             if fid.mode is None or fid.mode & 3 not in (1, 2):
                 raise ValueError("fid not open for writing")
-            s = self.agent.get(fid.path[0])
+            s = (fid.session if fid.path[-1:] == ("workspace",) and fid.session is not None
+                 else self.agent.get(fid.path[0]))
             if len(fid.path) >= 2 and fid.path[1] == "resources":
                 try:
                     if offset != 0:
@@ -372,6 +389,11 @@ class Connection:
                         {"state": "error", "confirmed": False, "error": str(exc)[:512]})
                     raise
                 self.remember_resource_result(fid.path[:-1], result)
+            elif fid.path[-1] == "workspace":
+                if offset != 0 or not 1 <= len(data) <= 12288:
+                    raise ValueError("workspace acknowledgment must be one bounded write")
+                if s.workspace.acknowledge(fid, data):
+                    fid.snapshot = None
             elif fid.path[-1] == "windows":
                 if offset != 0 or not 1 <= len(data) <= 512:
                     raise ValueError("window acknowledgment must be one bounded write at offset zero")

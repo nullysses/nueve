@@ -160,6 +160,14 @@ class WebAuthority:
                 words = literal_words(args.get('message', ''))
                 if 'cat' in words and self.targets and tuple(self.files._parts(words[-1])) not in self.targets:
                     raise ValueError('display target is outside the current user\'s named destinations')
+            elif resource == 'workspace':
+                try:
+                    operation = json.loads(args.get('message', '{}')).get('op')
+                except (ValueError, AttributeError):
+                    raise ValueError('workspace control requires its trusted JSON format') from None
+                intent = self.control or bool(re.search(r'\b(run|execute|launch|build|compile|test|install|inspect|read)\b', self.request, re.I))
+                if operation not in ('status', 'cancel') and not intent:
+                    raise ValueError('post-web guest execution requires current-user execution/workflow intent; pages cannot authorize it')
             elif not self.control or not resource or not re.search(r'\b' + re.escape(resource) + r'\b', self.request, re.I):
                 raise ValueError('post-web request-scope check requires a resource name and control/write intent in the current user request')
 
@@ -214,6 +222,11 @@ class TurnReport:
                 event['state'] = 'done'
                 if event['tool'] == 'resource_write' and isinstance(value, dict):
                     event.update(state=value.get('state', 'accepted'), confirmed=value.get('confirmed', False))
+                    if isinstance(value.get('result'), dict) and 'job_id' in value['result']:
+                        event.update(job_id=value['result']['job_id'],
+                                     guest_state=value['result'].get('state'),
+                                     control_op=value['result'].get('control_op'),
+                                     workspace_id=value['result'].get('workspace_id'))
                     if isinstance(value.get('result'), dict) and 'window_id' in value['result']:
                         event['window_id'] = value['result']['window_id']
                         for key in ('displayed_bytes', 'displayed_sha256'):

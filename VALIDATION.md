@@ -956,3 +956,152 @@ Guest connection for this running service:
 Old services, guest exports and VM were left running. This extra port is a
 non-disruptive session recovery, not a new default; normal startup remains 5645
 when its host processes are restarted from the current code.
+
+## Gerard native workspace / general guest execution (2026-10-24)
+
+### Automated evidence
+
+`python3 -m unittest discover -s tests -v`: **180 passed**, no skips
+(15.970 seconds, final rerun). This includes
+**19 new workspace tests**: profile/path/device/service validation, launcher
+configuration, exact UTF-8 command/cwd framing over real local 9P, readiness and
+operation identities, stale acknowledgments, independent conversations/shared
+backend environment, retained workspace through reset/switch, global capacity,
+cancel receipt vs exit, timeout/loss quarantine, output bounds and metadata
+isolation, pinned mount loss before launch, cleanup acknowledgment after session
+removal, completion during partial packet reads, actual guest duplicate-token C
+logic compiled on the host, real Ollama dispatch and fake Codex using the actual
+STDIO MCP/resource bridge. Fake web fixtures verify strict rejection,
+experimental current-user execution intent and rejection of page-only authority.
+No inference credentials or paid calls are needed by these automated tests.
+Existing transport/FUSE pinning, deep walks, web/provenance, policy, Markdown/raw,
+animation, backend switching and window/resource tests also pass.
+
+The first unprivileged suite attempt could not open local sockets in the execution
+sandbox and was interrupted; rerunning with local socket/FUSE access succeeded.
+During test development two new test assertions were corrected: Mock required an
+explicit `assert_live` spec, and searching a complete JSON string for `stdout`
+incorrectly matched the static documentation sentence. These were test issues,
+not ignored implementation failures. `git diff --check` passed; final rerun
+outcome is the 180-test result above. Final configuration checks also reject
+oversized native service records; an explicitly empty disabled configuration is
+distinguished from a failed configuration read, which fails startup closed.
+
+### Actual guest execution and namespace evidence
+
+Installed 9front manuals and source were read via the independent read-only
+inspection export (see LESSONS.md for paths, commands and failures). Native C
+compiled and the client started in actual rio, without input injection, shell
+transcript parsing, SSH or Debian execution standing in for rc.
+
+A manually launched nested rio worked before integration: the user confirmed its
+shell, stats, mouse/keyboard and resize behavior. It had a distinct actual service
+from the outer desktop. The integrated full-mode client on test port **5673**,
+conversation 1, used workspace **614fd7581c6ef231bfe928853eba883b**, actual
+**/srv/rio.glenda.5399**. Subsequent commands reused that environment.
+
+The final integrated bounded client on **5675**, conversation 1, used workspace
+**71b8207488febceaee712c10501a4abf**, actual **/srv/rio.glenda.6092**, container
+13 in its invoking rio. Host config explicitly added read-only `/dev/osversion`
+and `/srv/gerard-man-ro` at `/n/manuals`. These IDs/ports are dated test evidence,
+not launcher defaults. Working client/executor stayed responsive during jobs.
+
+- A captured rc pipeline ran `pwd`, wrote `gerard-bounded-final.txt`, read it
+  back, read `/dev/osversion`, and located `/n/manuals/1/rio`. Independent pinned
+  GuestFiles readback returned exactly `bounded-proof\n`.
+- Separate append commands produced `gerard-repeat-final.txt` containing exactly
+  `one\ntwo\n`, independently verified over the pinned bridge. No repeated action
+  was inferred from old status. Manual output exceeded the capture limit and
+  returned explicit truncation at 1024 bytes.
+- Bounded raw access to `#c/kmesg`, `#s`, `#p`, `#/` failed with mount/attach
+  disallowed. Creates in `/bin` and `/n/manuals` failed read-only; writing the
+  original sysname back to `/dev/sysname` also failed read-only. Full-mode
+  `ls '#c/kmesg'` succeeded as the same guest identity.
+- Unmounting the child root removed its program/env access rather than restoring
+  the inherited full root; the following job again had the configured environment.
+  Only that child namespace was altered.
+- `sleep 5` with a one-second limit returned timedout; `sleep 30` plus explicit
+  cancel returned cancel_requested, then cancelled. Independent full-guest
+  inspection found PID6319/PID6323 absent. Reservations returned to zero only
+  after terminal cleanup.
+- A separate native lifecycle client (workspace d7b6c6ee…, actual rio .6400,
+  owned container17) ran sleep PID6537. Closing its conversation removed that
+  process but preserved its human rio service. Explicitly closing only that
+  owned container then removed the exact rio service and its owned root export.
+  The user's main bounded workspace remained alive. A preliminary direct start
+  inside a short captured job timed out before ready; it was not counted as
+  success or blindly retried. A fresh normal launcher provided the test client.
+- Legacy rio resource `new cat gerard-bounded-final.txt` returned runtime-confirmed
+  window4, 14 displayed bytes and SHA256
+  `688521e55f3ee48b93623af9e7420133a6bbc3da71e767ec2ba67b8879f3f740`.
+  This is native snapshot/readback evidence; no additional human visual claim
+  is made for that file-display window.
+
+### Live inference, separately from automated tests
+
+Host-submitted 9P turns to the running full-mode native conversation used actual
+local Qwen (`qwen3:4b-instruct-2507-q4_K_M`) and the authenticated Debian Codex
+CLI, resetting before switching. Both used the same generic workspace resource
+and guest rc environment to create/read files; completed job state had empty
+successful 9front exit status and no stderr. Independent pinned file readback:
+
+| Backend | File / exact content | SHA256 |
+| --- | --- | --- |
+| Qwen | `gerard-workspace-ollama-5673.txt`: `ollama-guest-proof\n` | `953be948e18594e8c32f6a08bc94dab1bb61780c823d4f75adfae070905b57ca` |
+| Codex | `gerard-workspace-codex-5673.txt`: `codex-guest-proof\n` | `50f776e19858ee3852dc9ad78ee0001107cf776a53135f7ed7b4118d6ea00185` |
+
+This was real inference, including an authenticated Codex invocation, **not** an
+automated fake and **not** a claim that the user typed those turns in rio. It
+proved backend parity in full mode; no additional live model parity claim is made
+for bounded mode. An earlier transport-failure experiment on 5672 had uncertain
+outcomes and Qwen inaccurately claimed no file existed; independent inspection
+found its partial effect. The corrected packet handling was tested with fresh
+filenames, never automatic retries of that uncertain action.
+
+### Human-confirmed graphical evidence
+
+General window-mode command
+`echo Gerard-native-clock-test > /dev/label; clock` launched job
+b2d90709be0b7710dd56925877f64ca2, PID6333, native inner window3 in rio .6092.
+Independent `/proc/6333/ns` inspection showed the actual inner service mounted
+for that window. The user explicitly answered **“Clock, shell, input and resizing
+work”** for the labeled bounded desktop `Gerard workspace (bounded) 71b82074`.
+This is the integrated graphical proof. Full-mode stats was independently placed
+inside rio .5399, but the user's earlier “I assume” answer is not counted as a
+visual check. Program discovery used `whatis stats` and the actual installed
+manual section, then generic execution; no stats-specific AI tool was added.
+
+The existing response viewer is launched inside the selected rio. Its parser,
+raw retention, animation and subsequent-response regressions pass; this record
+does not claim a fresh comprehensive human Markdown/backend-menu visual review.
+Existing independent chat/export sessions were preserved. New native assets were
+compiled in the guest; final host-only metadata/prompt/launcher changes require
+fresh host processes rather than being hot-reloaded into the test servers.
+
+### Remaining limits
+
+Coordinated windows only, no reserved-pane embedding. Shared draw/native rio
+process-control semantics are not hostile-code isolation. Supervised rc note
+groups are not a whole-guest process quota; detached/rio-owned apps can outlive
+the launcher. No new disk quota. Fresh child namespaces do not persist `cd`/env/
+binds between commands. Capture is UTF-8 text with replacement, at most 1 KiB per
+stream; inspect larger files in portions. Service projection assumes empty attach
+names. Unknown disconnected cleanup holds capacity; a restart does not prove old
+processes died. Human rio and diagnostic `/tmp` directories can outlive chat.
+Live unexpected-network-loss cleanup was not separately forced; automated loss/
+cleanup tests cover retained reservations. The updated session supervisor was
+checked through configuration tests/help and its existing regressions, not by
+restarting the user's already running bridge/VM. No boot/login changes or commit.
+
+Final native compile check: the exact final `workspace-client.c` was installed
+through pinned GuestFiles with byte-for-byte readback, then compiled using
+`6c workspace-client.c` in the existing guest build directory. An initial copy
+from a mount confined to another command namespace was unavailable; copying over
+the old read-only source then failed permission checks. Restoring owner write
+permission and using `&&` for each step produced empty successful rc exit status,
+no stdout/stderr. No failed copy was treated as evidence of compiling new source.
+`git diff --check` passed after documentation edits. No commit or push performed.
+The final frontend object also linked successfully as a complete native binary:
+`6l -o gerard-final gerard.6 windows.6 surface.6 workspace-client.6 viewer.6 markdown.6 viewstate.6`
+in the same guest build directory, with empty exit status and no diagnostics.
+The already-running client was not replaced by this compile/link check.

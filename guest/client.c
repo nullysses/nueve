@@ -2,6 +2,7 @@
 #include <libc.h>
 #include <bio.h>
 #include "surface.h"
+#include "workspace.h"
 
 char *root = "/n/agent";
 char id[32];
@@ -100,6 +101,8 @@ main(int argc, char **argv)
 	int console;
 	int fd, n, length, off, wrote;
 
+	if(rfork(RFENVG)<0)
+		sysfatal("private Gerard environment: %r");
 	console = argc > 1 && strcmp(argv[1], "-c") == 0;
 	if(argc > 1 && !console)
 		root = argv[1];
@@ -119,6 +122,10 @@ main(int argc, char **argv)
 	print("Gerard conversation %s; /reset clears history, /quit exits\n", id);
 	print("/backends lists names; /backend shows capabilities; /backend NAME selects\n");
 	showbackend();
+	if(startworkspace()<0){
+		control("close");
+		exits("workspace startup failed; no outer-desktop fallback");
+	}
 	startwindows();
 	if(!console)
 		surfacestartup(root, id);

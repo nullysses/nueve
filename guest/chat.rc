@@ -8,6 +8,7 @@ if(! ~ $#* 0 1 2){
 	echo 'usage: rc chat.rc [tcp!host!port] [console]'
 	exit usage
 }
+rfork ne
 service=agentfs.$pid
 srv -n $address $service /n/agent
 if(! ~ $status '')
@@ -23,7 +24,7 @@ if(! ~ $status '')
 cp /n/agent/windows.c $work/windows.c
 if(! ~ $status '')
 	exit $status
-for(source in surface.c surface.h viewer.c markdown.c markdown.h viewstate.c viewstate.h){
+for(source in surface.c surface.h viewer.c markdown.c markdown.h viewstate.c viewstate.h workspace.c workspace.h workspace-client.c workspace-setup.rc){
 	cp /n/agent/$source $work/$source
 	if(! ~ $status '')
 		exit $status
@@ -43,7 +44,7 @@ case *
 	echo unsupported architecture: $objtype
 	exit architecture
 }
-$cc gerard.c && $cc windows.c && $cc surface.c && $cc viewer.c && $cc markdown.c && $cc viewstate.c && $ld -o gerard gerard.$obj windows.$obj surface.$obj viewer.$obj markdown.$obj viewstate.$obj
+$cc windows.c && $cc workspace.c && $ld -o workspace workspace.$obj windows.$obj && $cc gerard.c && $cc workspace-client.c && $cc surface.c && $cc viewer.c && $cc markdown.c && $cc viewstate.c && $ld -o gerard gerard.$obj windows.$obj surface.$obj workspace-client.$obj viewer.$obj markdown.$obj viewstate.$obj
 if(! ~ $status '')
 	exit $status
 if(~ $#* 2 && ~ $2 console)

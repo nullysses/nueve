@@ -14,6 +14,7 @@ import urllib.request
 
 from agentfs.guestfiles import GuestFiles
 from agentfs.ninep import ASSETS
+from agentfs.workspace import WorkspaceConfig
 from tools.p9client import Client
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -158,7 +159,31 @@ def ensure_setup(session):
                  10, "setup service")
 
 
+def workspace_arguments(args):
+    """Validate the host-selected profile before starting services."""
+    if args.guest_workspace == 'none':
+        if args.guest_device or args.guest_service:
+            raise ValueError('device/service mappings require a workspace profile')
+        return []
+    devices = tuple(tuple(value.rsplit(':', 1)) for value in args.guest_device)
+    services = tuple(tuple(value.split(':')) for value in args.guest_service)
+    try:
+        WorkspaceConfig(args.guest_workspace, '/usr/glenda/nueve', devices,
+                        args.guest_seconds, args.guest_output_bytes, args.guest_jobs, services)
+    except (ValueError, TypeError) as exc:
+        raise ValueError(f'invalid guest workspace configuration: {exc}') from None
+    result = ['--guest-workspace', args.guest_workspace, '--guest-cwd', '/usr/glenda/nueve',
+              '--guest-seconds', str(args.guest_seconds), '--guest-output-bytes', str(args.guest_output_bytes),
+              '--guest-jobs', str(args.guest_jobs)]
+    for value in args.guest_device:
+        result += ['--guest-device', value]
+    for value in args.guest_service:
+        result += ['--guest-service', value]
+    return result
+
+
 def run(args):
+    workspace_args = workspace_arguments(args)
     for executable in ("ollama", "codex", "bwrap"):
         if not shutil.which(executable):
             raise RuntimeError(f"Required program missing: {executable}")
@@ -205,12 +230,13 @@ def run(args):
         command = [sys.executable, "-m", "agentfs", "--backend", "codex", "--enable-backend", "ollama",
                    "--port", "5645", "--guest-root", str(session.mount), "--guest-path", "/usr/glenda/nueve",
                    "--web-fetch", "--resources-rio", '--policy', args.policy, '--budget-preset', args.budget_preset]
+        command += workspace_args
         if args.ollama_model:
             command += ["--ollama-model", args.ollama_model]
         session.start("agent", command)
         session.wait(lambda: set(read_agent(5645, "backends").split()) == {b"codex", b"ollama"},
                      15, "combined Codex/Qwen server")
-        print(f"Ready: Codex + Qwen on 5645; workspace /usr/glenda/nueve; policy={args.policy}, budgets={args.budget_preset}. Ctrl-C stops host services; QEMU stays running.", flush=True)
+        print(f"Ready: Codex + Qwen on 5645; workspace /usr/glenda/nueve; policy={args.policy}, budgets={args.budget_preset}, guest-workspace={args.guest_workspace}. Ctrl-C stops host services; QEMU stays running.", flush=True)
         while True:
             session.check()
             if not os.path.ismount(session.mount):
@@ -228,6 +254,13 @@ def main():
     p.add_argument("--guest-timeout", type=float, default=300)
     p.add_argument('--policy', choices=('strict', 'experimental'), default='experimental')
     p.add_argument('--budget-preset', choices=('standard', 'development'), default='development')
+    p.add_argument('--guest-workspace', choices=('bounded', 'full', 'none'), default='bounded',
+                   help='selected guest environment; none retains the original desktop client')
+    p.add_argument('--guest-device', action='append', default=[], help='/dev/NAME:read|readwrite (bounded)')
+    p.add_argument('--guest-service', action='append', default=[], help='/srv/NAME:/n/NAME:read|readwrite (bounded)')
+    p.add_argument('--guest-seconds', type=int, default=300)
+    p.add_argument('--guest-output-bytes', type=int, default=1024)
+    p.add_argument('--guest-jobs', type=int, default=4)
     args = p.parse_args()
     if not 1 <= args.guest_timeout <= 3600:
         p.error("guest timeout must be from 1 to 3600 seconds")

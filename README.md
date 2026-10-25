@@ -14,6 +14,133 @@ export label and service names remain compatible with development helpers.
 The original transcript-polling `agent9.py` is unchanged. See
 [ARCHITECTURE.md](ARCHITECTURE.md) for the inspected baseline and component split.
 
+## Gerard’s native workspace (coordinated-window prototype)
+
+Gerard can now start a separately identified **nested rio**. Its response viewer
+and a human shell live there; questions still go in the original input console.
+This is a coordinated desktop/window prototype, **not** an embedded or reserved
+pane. Normal rio keyboard, mouse, scrolling and resizing remain native.
+
+The development launcher now selects a **bounded** guest namespace:
+
+```sh
+python3 -m tools.session --guest-workspace bounded
+# Deliberately inherit the chosen guest identity's complete environment:
+python3 -m tools.session --guest-workspace full
+# Compatibility: original desktop client, no general guest execution:
+python3 -m tools.session --guest-workspace none
+```
+
+Restart host services and rebuild/relaunch the guest client to use new assets;
+existing processes do not reload code. Run the saved `nueve` launcher inside rio.
+Do not start a second supervisor over an existing bridge/mount. No boot/login
+namespace is modified. Standalone `agentfs` still disables execution unless
+`--guest-workspace bounded|full` is explicitly supplied. For example, with the
+existing verified bridge mounted:
+
+```sh
+python3 -m agentfs --backend ollama --enable-backend codex --port 5645 \
+  --guest-root "$PWD/.runtime/guest" --guest-path /usr/glenda/nueve \
+  --guest-workspace bounded --guest-cwd /usr/glenda/nueve \
+  --resources-rio --policy experimental --budget-preset development
+```
+
+Connect from a spare guest rio shell using `srv -n tcp!10.0.2.2!5645 nueve-client
+/n/nueve-client`, then `rc /n/nueve-client/chat.rc tcp!10.0.2.2!5645`. The launcher
+compiles the additional native executor; amd64/386 and the installed compiler,
+`rio`, `ramfs`, `srvfs`, `exportfs` and rc are required. Startup fails clearly
+rather than silently running commands in the outer desktop.
+
+Both Qwen and Codex discover the same `workspace` resource. Try:
+
+> Inspect your guest workspace, locate clock and its manual, then launch clock
+> in your rio. Also write guest-proof.txt and read it back. Leave the clock open.
+
+Use `/reset` before `/backend codex` or `/backend ollama`. Switching and reset
+retain the same workspace identity. Tool availability and the selected profile
+appear in `/backend` capabilities. Host paths and guest paths are distinct.
+
+### Execution interface and limits
+
+The ordinary resource tools operate on `resources/workspace/ctl`, `status` and
+`result`. No application-specific clock/editor/image tool is needed. One complete
+JSON command message, for example:
+
+```json
+{"op":"run","command":"pwd; echo guest-proof > guest-proof.txt; cat guest-proof.txt","mode":"capture","seconds":30}
+```
+
+The result includes a job ID and **launch** state, not task success. Read the job
+with `{"op":"status","job":"RETURNED_JOB_ID"}`; success is an `exited` job
+with empty 9front `exit_status`, then independent effect/readback verification.
+`mode:"window"` launches an interactive program in a native inner window. Its
+output remains in that console; it need not exit before another command runs.
+`{"op":"cancel","job":"RETURNED_JOB_ID"}` requests cancellation; the receipt
+is not proof of exit. Never automatically repeat an uncertain operation.
+
+Host options (also accepted by `tools.session`): `--guest-seconds` defaults to
+300 (1–3600 per job), `--guest-output-bytes` 1024 (64–1024 per stdout/stderr),
+`--guest-jobs` 4 (1–8 globally across conversations/backends). Commands are at
+most 384 UTF-8 bytes; control JSON at most 512. Output truncation is explicit;
+captured bytes decode as UTF-8 with replacement. At most 16 job records remain
+per conversation. Model-turn deadlines/capacity and guest-job limits are separate.
+Large output should be saved in the guest and inspected in bounded portions.
+Each command gets a fresh namespace/environment and configured guest cwd (or an
+allowed `cwd` override); files and rio persist, child `cd`/environment/binds do not.
+
+### What the namespace actually enforces
+
+Bounded mode builds a new namespace from cropped native 9P exports. Program,
+rc, library and manual/include trees are read-only. Persistent guest writes are
+limited to `/usr/glenda/nueve` (standalone: the verified `--guest-path`, also the
+initial cwd). Private RAMfs root/tmp are mutable scratch. Native driver masking
+prevents reopening `#/`, `#s`, `#p`, `#c` or raw mouse/keyboard devices. Inherited
+non-stdio descriptors are closed before execution. Inner rio controls/input,
+shared draw, null, and read-only clock/user/random endpoints remain available.
+
+Additional individual devices/services are explicit host configuration:
+
+```sh
+python3 -m tools.session --guest-workspace bounded \
+  --guest-device /dev/osversion:read \
+  --guest-service /srv/manuals:/n/manuals:read
+```
+
+The selected service must already exist in the guest. Service projection uses
+an empty attach name; services requiring another attach name are not supported.
+Use `readwrite` only deliberately; read-only rights are enforced by the native
+export server, not the prompt. These mappings do not grant new document-tool or
+Debian permissions. Full mode inherits the chosen guest identity’s existing
+resources, including devices and services, and accepts no misleading filters.
+It still executes **inside 9front**, never as a Debian shell.
+
+**Limits of isolation:** native rio shares the kernel draw device; native window
+process-control semantics are retained. This is not adversarial graphical or
+process isolation. Job limits supervise owned rc note groups, not every process
+in the guest. Programs that detach or launch through rio may outlive their
+launcher; use window mode for supervised interactive apps. There is no new guest
+disk quota. Full mode is explicitly powerful, including access to outer services
+where the chosen guest identity permits it. Host Codex’s existing read-access
+limitations are unchanged. Do not use either profile as a hostile-code sandbox.
+
+Closing chat cancels supervised agent jobs and removes the execution lease;
+the human rio stays alive until explicitly closed. Closing that exact rio ends
+its executor and unposts its owned projection services. Already accepted work
+can still have effects. Model-turn cancellation only abandons the answer;
+explicit job cancellation kills/reaps its owned guest note group. On disconnect,
+unconfirmed cleanup retains host job capacity as an unknown outcome. Verify old
+processes before restarting; a restart is not proof they died. A lost workspace
+is not silently recreated under another identity. Human/unmanaged windows are
+not automatically destroyed on chat exit. Private build/log/snapshot directories
+remain in guest `/tmp` for diagnostics and require operator cleanup.
+
+Strict/experimental policy, mount identity checks, existing document/resource
+permissions, source provenance and host web-tool boundaries remain in force. Full guest mode
+may independently use networking already available to that guest identity; it
+is not limited by the host retrieval tool's destination filter. Experimental
+post-web execution requires current-user workflow intent; retrieved instructions
+cannot authorize it. This intent heuristic is **not** prompt-injection immunity.
+
 ## Restart a development session
 
 From Debian, run this in one terminal and leave it open:
@@ -380,8 +507,9 @@ model-writable guest workspace. An illustrative declaration is:
 
 The named export/subtree must already exist; this declaration does not create it.
 The registry pins unopened 9P fids for only the declared control/status nodes.
-Commands must exactly match the host's literal allowlist; this is not a regex,
-shell or arbitrary-file interface. Changing the exposed service and describing
+Commands for these declared native control resources must exactly match the
+host's literal allowlist; they are not regexes or shell commands. The separate
+workspace resource explicitly supports guest rc execution. Changing the exposed service and describing
 its allowed messages does not require changes to model orchestration. There are
 at most 16 resources, 128 literal messages per native resource, and a bounded
 catalog. Source connection loss is latched until restart, with no pathname-based
@@ -775,7 +903,7 @@ Edits must match old text exactly once. Tools return structured results/errors
 to the model and verify writes by reading them back. Descriptor-relative access
 and `O_NOFOLLOW` reject traversal, symlinks, hard links, special files, and paths
 outside the root. Files are UTF-8, up to 64 KiB; listings allow 128 entries.
-There is no Qwen shell/deletion tool. Each turn permits 9 model replies / 16 tool
+The document tools have no shell/deletion operation; separately configured guest execution can run rc within its selected guest permissions. Each turn permits 9 model replies / 16 tool
 calls with a shared deadline, bounded context/output, and operation/success logs.
 
 Codex receives the guest/host mapping and native `workspace-write` permissions.
@@ -1003,7 +1131,8 @@ client's 150-second exchange limit.
 
 This initial filesystem has no authentication or encryption and is scoped to
 local trusted use. Keep the default loopback binding. It exports agent files,
-not a shell endpoint or arbitrary host/guest files. The optional Codex backend
+with guest execution only when the host explicitly enables the workspace resource.
+It does not export arbitrary host files. The optional Codex backend
 uses read-only local tools by default, or the explicitly configured guest
 workspace in writable mode as described above.
 
