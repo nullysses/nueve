@@ -131,8 +131,12 @@ class WorkspaceChannel:
         return {'policy': policy, 'enabled': policy == 'inherited' or self.network_enabled,
                 'selection': 'inherited' if policy == 'inherited' else 'on' if self.network_enabled else 'off',
                 'locked': bool(self.config_frozen or self.owner or self.ready or self.lost or self.closed),
-                'paths': ['/net', '/net.alt (when present)'] if policy == 'inherited' or self.network_enabled else [],
+                'paths': (['/net', '/net.alt (when present)', '/mnt/web (when mounted)'] if policy == 'inherited' else
+                          ['/net', '/net.alt (when present)', '/mnt/web'] if self.network_enabled else []),
                 'scope': 'chosen guest identity network access; host web-tool destination filters do not apply',
+                'webfs': {'path': '/mnt/web', 'available_by_configuration': None if policy == 'inherited' else self.network_enabled,
+                          'mode': 'inherited' if policy == 'inherited' else 'native instance per selected launch namespace',
+                          'scope': 'network-enabled bounded launches mount webfs without outer browser cookies or authentication services'},
                 'change': 'choose before opening a new workspace; existing workspaces are unchanged'}
 
     def select_network(self, enabled):

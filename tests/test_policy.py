@@ -350,6 +350,6 @@ class HostConfigurationTests(unittest.TestCase):
             self.assertEqual(agent.backend.budgets.model_replies, 24)
             raise RuntimeError('checked before listen')
         with patch('sys.argv', ['agentfs','--backend','ollama','--model','fake','--policy','experimental',
-                              '--budget-preset','development','--tool-calls','30']), patch.object(startup, 'serve', side_effect=inspect):
+                              '--budget-preset','development','--tool-calls','30']), patch.object(startup, 'serve', side_effect=inspect), patch.object(startup,'model_features',return_value={'completion','tools'}):
             with self.assertRaisesRegex(RuntimeError, 'checked before listen'):
                 asyncio.run(startup.main())

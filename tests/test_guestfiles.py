@@ -112,7 +112,7 @@ class GuestFileTests(unittest.TestCase):
         self.assertEqual((self.root / "qwen.txt").read_text(), "after")
         self.assertIn("/usr/glenda/nueve", snapshots[0][0]["content"])
         self.assertEqual(json.loads(snapshots[-1][-1]["content"])["result"]["content"], "after")
-        self.assertEqual(len(self.files.schemas()), 5)
+        self.assertEqual(len(self.files.schemas()), 6)
 
     def test_tool_errors_and_loop_bounds(self):
         backend = Ollama("fake", files=self.files)

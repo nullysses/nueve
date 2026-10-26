@@ -126,6 +126,16 @@ class MountedTests(unittest.TestCase):
                 proc.wait()
             proc.stderr.close()
 
+    def test_binary_artifact_round_trip_above_text_limit_and_detach(self):
+        payload=b'%PDF-1.4\n'+bytes(range(256))*1024+b'\n%%EOF\n'
+        result=self.files.publish_binary('large-artifact.pdf',payload)
+        self.assertTrue(result['verified'])
+        self.assertEqual((self.export/'large-artifact.pdf').read_bytes(),payload)
+        self.assertEqual(self.files.read_binary('large-artifact.pdf'),payload)
+        self.detach()
+        with self.assertRaises(GuestMountError):self.files.publish_binary('host-fallback.pdf',payload)
+        self.assertFalse((self.mount/'host-fallback.pdf').exists())
+
     def test_tools_deep_path_and_detach_refuse_host_fallback(self):
         path = "/".join(f"d{i}" for i in range(31))
         (self.export / path).mkdir(parents=True)

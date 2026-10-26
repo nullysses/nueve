@@ -311,7 +311,7 @@ class ResourceScope:
                 result = await resource.write_scope(self, message, deadline)
             else:
                 result = await asyncio.to_thread(resource.write, message, deadline)
-            confirmed = resource.confirmation == "guest_effect"
+            confirmed = resource.confirmation == "guest_effect" or (resource.confirmation == "host_operation" and result.get("confirmed") is True)
             record = {"sequence": sequence, "state": "done" if confirmed else "accepted",
                       "confirmed": confirmed, "confirmation": resource.confirmation,
                       "accepted_bytes": count, "result": result}
@@ -328,6 +328,12 @@ class ResourceScope:
 
     async def drain(self):
         await asyncio.gather(*list(self.pending), return_exceptions=True)
+
+
+def resource_arguments(name,args):
+    if name=='resource_write' and isinstance(args,dict) and isinstance(args.get('message'),dict):
+        return {**args,'message':json.dumps(args['message'],ensure_ascii=False,separators=(',',':'),allow_nan=False)}
+    return args
 
 
 class ResourceTools:
@@ -348,6 +354,7 @@ class ResourceTools:
                 f"in the {workspace.broker.config.mode} guest namespace, cwd {workspace.broker.config.cwd}. "
                 f"Executor currently available: {str(workspace.snapshot()['available']).lower()}. "
                 f"Guest networking: {workspace.networking()['selection']} (chosen at workspace startup; tool calls cannot change it). "
+                "When on in bounded mode, /mnt/web is provided by native webfs in each selected launch namespace for clients such as mothra/hget; it does not share an outer browser session. "
                 f"Guest audio: {workspace.audio()['selection']} (chosen at startup or explicitly mapped by host; does not prove working hardware). "
                 f"Guest plumbing: {workspace.plumbing()['selection']}; when enabled, /mnt/plumb shares the launching plumber and its routing rules. Sending a message is not proof that a destination opened, or that it opened in this workspace. "
                 "Audio is shared hardware: report actual device/write errors and bytes/status, not that someone heard sound. Do not capture audio merely to verify access. "
@@ -376,6 +383,7 @@ class ResourceTools:
         catalog = ("\nHost-configured namespace resource catalog (trusted configuration, not page content):\n" +
                    json.dumps(context[0].catalog(), ensure_ascii=False)
                    if context is not None else "")
+        host_guidance=("\nHost build/edit/artifact resource 'host' is configured. Ollama exposes convenience bindings host_run, host_job and host_publish; prefer these direct structured tools when available to avoid JSON quoting. They write the same resource control file and have exactly the same authority/limits. Codex uses resource_write directly. Use its JSON run argv (Debian programs, cwd /workspace), poll op=wait/status until exit_status=0, then op=publish source=relative-host-file path=authorized-guest-destination. Publication verifies bytes/hash over 9P; it does not open a window. Before publishing a PDF, run pdfinfo AND pdftotext on the generated host file and inspect the text; a zero exit and a valid PDF can still mean a blank page. Prefer writing real script/file newlines with Python, not shell echo escape sequences. Check image/layout output when relevant. guest_read is UTF-8 text only: verify PDF content using host pdfinfo/pdftotext, not guest_read; a UTF-8 decode failure is not a publication failure. Use the guest workspace resource to run window page /usr/glenda/nueve/file.pdf afterwards. For larger code, write a script with guest_write and execute it read-only as /guest/script.py on the host. /tmp is private per host job: never put a cross-job intermediate there; use /workspace or stdout. Empty pdftotext output does not verify requested text. The host project copy is editable; it is separate from running Nueve source and changes require review/apply. Host networking/credentials are unavailable. No general restriction prevents creating PDFs/code/images using installed host programs; discover actual tools and report actual errors. " if context is not None and 'host' in getattr(getattr(context[0],'registry',None),'resources',{}) else "")
         return ("Namespace resources are available through resource_list, resource_read and resource_write. "
                 "For any requested native device/service operation, call resource_list before deciding it is unavailable. "
                 "A missing dedicated function does not mean a capability is absent: use the discovered control-file interface. "
@@ -385,9 +393,9 @@ class ResourceTools:
                 "For a requested action, perform a fresh resource_write now; never copy a previous success claim. "
                 "Without a successful control write in this turn, you have not performed a new control effect through this resource. "
                 "Generating content and ordinary guest-file writes are separate capabilities and do not require a control write. "
-                "Write each complete command as one resource_write message; do not use document editing, truncation, "
+                "For JSON resources prefer message as a structured JSON object; the runtime serializes it into one control write. Literal commands remain strings. Write each complete command as one resource_write message; do not use document editing, truncation, "
                 "seek or retries on control paths. Guest rc commands belong only in a configured workspace resource JSON command field; "
-                "never interpret other resource messages as shell commands. Read the separate status path when needed. "
+                "A configured host resource runs Debian argv in its isolated build workspace; that is separate from guest rc. Never interpret arbitrary resource messages as shell commands. Read the separate status path when needed. "
                 "A receipt_only result proves only that bytes were accepted, not that the requested effect happened. "
                 "Only confirmed=true proves the documented runtime-confirmed effect; a workspace launched state proves process launch only, "
                 "not process completion or task success. For capture jobs poll the returned job ID with the workspace status operation until terminal; "
@@ -397,12 +405,13 @@ class ResourceTools:
                    if policy == 'experimental' else
                    "Resource writes are blocked after web retrieval in the same turn under strict policy. ") +
                 "Resource calls share the existing tool/deadline budget; controls are bounded to 512 bytes and four pending operations."
-                + self.execution_instructions() + catalog)
+                + self.execution_instructions() + host_guidance + catalog)
 
     def schemas(self):
         string = {"type": "string"}
+        message = {"anyOf":[string,{"type":"object","additionalProperties":True}]}
         args = [({}, []), ({"path": string}, ["path"]),
-                ({"path": string, "message": string}, ["path", "message"])]
+                ({"path": string, "message": message}, ["path", "message"])]
         return [{"type": "function", "function": {"name": name,
                  "description": description, "parameters": {"type": "object", "properties": props,
                  "required": required, "additionalProperties": False}}}
@@ -419,6 +428,7 @@ class ResourceTools:
             raise ValueError("unexpected or missing resource arguments")
 
     def execute(self, name, args, deadline):
+        args=resource_arguments(name,args)
         self.validate(name, args)
         context = current_resources.get()
         if context is None:
@@ -444,6 +454,7 @@ class ResourceClient:
 
     def call(self, name, args, deadline):
         from tools.p9client import Client
+        args=resource_arguments(name,args)
         ResourceTools.validate(name, args)
         seconds = min(8, deadline-time.monotonic())
         if not self.address or seconds <= 0:

@@ -11,7 +11,7 @@ import stat
 from agentfs.ninep import Reader, pack, string
 from tools.p9client import Client
 
-MAX_FILE = 65536
+MAX_FILE = 8 * 1024 * 1024
 
 
 def decode_stat(data):
@@ -132,7 +132,7 @@ class FileClient(Client):
 
     def resize(self, path, size):
         if not 0 <= size <= MAX_FILE:
-            raise OSError(errno.EFBIG, "guest file exceeds 65536 bytes")
+            raise OSError(errno.EFBIG, "guest artifact exceeds 8 MiB")
         fid = self.walk(path)
         try:
             # Twstat: all-ones numeric fields and empty strings mean unchanged.

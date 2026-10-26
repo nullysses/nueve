@@ -666,3 +666,56 @@ Gerard removes the 150-second response alarm while retaining setup/cleanup alarm
 Cancellation, mount-loss handling and capacity reservations are unchanged: an
 abandoned no-deadline Codex invocation can retain its slot until actual exit or
 service shutdown. Guest job limits are separate and remain finite/configurable.
+
+
+## Native webfs with guest networking
+
+Network-on bounded setup creates `/mnt/web` in the cropped root. After selecting
+that root, binding native TLS, masking drivers, setting the clean environment and
+entering the configured cwd, `bounded()` launches `/bin/webfs -m /mnt/web`. The
+launcher shares the selected namespace (no RFNAMEG) so the mount reaches its
+caller; the native serving process uses lib9p's private namespace. An open/read
+of clone confirms readiness before the user command or interactive shell runs.
+Startup wait is3 seconds, the clone probe1 second. Failure aborts that launch;
+there is no retry of an uncertain startup.
+
+This is a new native service per selected launch namespace, not a proxy to an
+outer webfs or a daemon started with the full outer namespace. It inherits only
+the configured network, filesystem/device projections and clean environment;
+outer factotum/webcookies mounts and authentication state are not added. Extra
+fds and standard capture pipes are dropped before server exec to avoid keeping
+job output collectors open. Programs inherit the mount normally; subsequent
+execution namespaces get new instances. Native webfs closes its server group
+when its last client namespace/descriptor goes away. Detached native apps can
+retain their own mounts; existing process-accounting limitations still apply.
+Full mode inherits unchanged; off does not auto-mount webfs. The Debian web-tool
+public-destination restrictions do not apply to this explicitly enabled guest
+network service, and its browser results are not host retrieval-source records.
+
+## Vision and host artifact boundary
+
+Startup queries Ollama model capabilities. The existing tool loop attaches a
+validated pinned PNG as an image on its tool result, keeping base64 out of
+JSON diagnostics/runtime records. New images replace older attachments; parent
+conversation history remains text-only. Codex uses its existing native image
+viewer on the same guest mapping. Screenshot text is untrusted observation.
+
+HostWorkspace is another configured resource, not a second execution protocol.
+The registry owns it across backends/conversations; jobs carry owner IDs, global
+capacity, bounded output/deadlines and explicit terminal states. Qwen convenience
+bindings normalize into the same resource_write without rewriting the model's
+original tool-call arguments in history. JSON message objects serialize to one
+bounded Twrite; literal native control strings retain their old semantics.
+
+Bubblewrap unshares namespaces, drops capabilities/environment/extra fds, pins
+workspace and guest root descriptors, exposes /workspace read-write and /guest
+read-only, and masks project metadata. The root and system programs are read-only.
+/tmp is a fresh mount for each job. This is a separate editable project copy;
+models cannot edit the live server by this interface. Linux job teardown precedes
+capacity release. No host network or credentials are supplied.
+
+Binary publication uses pinned regular-file access, exclusive creation by default,
+8 MiB bounds and hash/readback verification. The regular-file bridge now accepts
+8 MiB; UTF-8 editing remains 64 KiB, control resources still bypass the document
+bridge. Verified bytes are distinct from semantic document verification. Host job
+status/capabilities name Debian explicitly; guest rc remains a separate resource.

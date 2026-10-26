@@ -9,10 +9,66 @@ is required.
 Ollama and echo run locally without paid inference; the optional Codex backend
 uses the Debian user's Codex account and its applicable usage/billing limits.
 
-The project and launcher remain named Nueve (`nueve`). The historical `agent9`
+The project is Nueve; the guest launcher is `/usr/glenda/bin/gerard`. The historical `agent9`
 export label and service names remain compatible with development helpers.
 The original transcript-polling `agent9.py` is unchanged. See
 [ARCHITECTURE.md](ARCHITECTURE.md) for the inspected baseline and component split.
+
+## Local vision and Debian artifact workspace
+
+The development launcher now defaults to the installed
+`qwen3-vl:4b-instruct-q4_K_M`, with an 8192-token context. It supports image
+input and tools in one model; the previous Qwen remains installed. Override with
+`--ollama-model EXACT_NAME --context-tokens N`. Standalone startup checks
+Ollama's `/api/show` capabilities instead of guessing vision from a model name.
+
+Visual inspection is always available to a vision-capable model with a verified
+guest mapping: discover the selected rio, execute native
+`topng /mnt/wsys/wsys/ID/window > capture.png`, then use `guest_read_image`.
+This reads actual PNG pixels; it does not inject mouse or keyboard input.
+Use a fresh filename/capture for current-window claims. PNG input is limited to
+64 KiB, 4 megapixels and 8192 pixels per dimension, with four inspections per
+turn. Only the newest image is attached to subsequent inference requests in that
+turn; images are not retained in conversation history. Resize large native
+captures before PNG encoding when necessary. Codex receives equivalent capture
+instructions and uses its native `view_image` on the mapped host file; actual
+image support depends on the selected Codex model.
+
+Development sessions also opt into an isolated **Debian** build workspace at
+`.runtime/host-work`. On first use it receives a project copy excluding Git,
+runtime data, credentials and symlinks; later starts preserve edits. It is not
+the running Nueve source. Review and apply changes separately. Disable with
+`--no-host-workspace`, or choose an existing isolated directory using
+`--host-workdir`. Standalone servers require explicit `--host-workdir` plus the
+verified guest mapping. Bubblewrap and usable Linux user namespaces are required;
+PDF creation can use installed Ghostscript/`ps2pdf`, while Poppler's `pdfinfo`,
+`pdftotext` and `pdftoppm` support independent verification. No guest dependencies
+or paid service are added.
+
+Both backends access `resources/host/ctl` through the existing 9P resource API.
+Its trusted catalog describes JSON `run` (argv), `wait/status/cancel` (job ID),
+and `publish` (relative host source, authorized guest destination). Qwen also gets
+`host_run`, `host_job` and `host_publish` convenience bindings to that same file.
+Host jobs see writable `/workspace`, read-only `/guest`, private per-job `/tmp`
+and read-only system programs; they have no network, inherited credentials or
+access to the rest of the Debian filesystem. Persistent intermediate files
+belong under `/workspace`. Larger scripts may be written with guest text tools
+and executed read-only as `/guest/script.py`.
+
+A host job defaults to 300 seconds, two simultaneous jobs across conversations,
+1024 captured bytes per output stream, and 512 bytes per control message.
+`--host-seconds` changes the finite job limit. Cancellation and mount loss stop
+jobs; capacity remains reserved through cleanup. Effects are not rolled back or
+automatically retried. Publication is exclusive by default, bounded to 8 MiB,
+and verifies pinned guest byte readback and SHA256. Ordinary text tools remain
+limited to 64 KiB. Restart the bridge to load its new 8 MiB regular-file bound.
+
+Example request: “Create a PDF in the Debian build workspace, check its extracted
+text and layout, publish it as `/usr/glenda/nueve/demo.pdf`, then use guest
+`window page` to display it.” A successful process or publication confirms
+neither document content nor visual layout. Inspect those separately; small
+models can still generate invalid/blank documents or exhaust tool/reply budgets.
+The runtime reports operations and byte verification separately from model prose.
 
 ## Gerard’s native workspace (coordinated-window prototype)
 
@@ -35,7 +91,7 @@ python3 -m tools.session --guest-workspace none
 ```
 
 Restart host services and rebuild/relaunch the guest client to use new assets;
-existing processes do not reload code. Run the saved `nueve` launcher inside rio.
+existing processes do not reload code. Run the saved `gerard` launcher inside rio.
 Do not start a second supervisor over an existing bridge/mount. No boot/login
 namespace is modified. Standalone `agentfs` still disables execution unless
 `--guest-workspace bounded|full` is explicitly supplied. For example, with the
@@ -83,7 +139,13 @@ Workspace networking [off/on] (default off):
 
 Enter **on** to give both backends and the human shell the launching guest's
 network at `/net`, including its connection server/name resolution. `/net.alt`
-is also included when present. Enter **off** or press Enter for an offline guest
+is also included when present. Network-enabled bounded launches also mount native
+`webfs` at `/mnt/web`, so Mothra and hget work without a manual `webfs` command.
+Each selected launch namespace gets its own instance, inherited by its child
+programs; it does not reuse the outer browser's cookies/authentication service.
+`/bin/webfs` must be installed. Missing/failed startup is an error, not an empty
+mount or a falsely successful browser launch. Network-off workspaces do not get
+this mount. Full-guest mode continues to inherit its namespace unchanged. Enter **off** or press Enter for an offline guest
 workspace. `/network` displays the selection. It is fixed for that workspace;
 open a new one to change it. Reset and backend switches retain the choice.
 Existing processes/workspaces are never silently granted networking.

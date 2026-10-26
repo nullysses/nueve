@@ -85,6 +85,10 @@ class Agent:
             result["windows"]["executor_connected"] = bool(s.windows and s.windows.owner is not None)
         if s.resources:
             result["resources"] = {"configured": True, "catalog": s.resources.catalog()}
+        if s.resources and 'host' in s.resources.registry.resources:
+            host=s.resources.registry.resources['host']
+            result['host_workspace']=host.describe()
+            result['permissions']=dict(result.get('permissions',{}),host_shell=True,host_shell_scope='isolated Debian /workspace; via resources/host/ctl')
         if s.workspace:
             result["workspace"] = s.workspace.snapshot()
             result["permissions"] = dict(result.get("permissions", {}),

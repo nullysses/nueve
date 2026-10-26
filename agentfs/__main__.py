@@ -3,6 +3,8 @@ import asyncio
 import logging
 import math
 import os
+import json
+import urllib.request
 import subprocess
 
 from .backends import Codex, Echo, Ollama
@@ -23,6 +25,18 @@ def discover_model():
     if len(qwen) != 1:
         raise ValueError("set --model to an exact installed model identifier from ollama list")
     return qwen[0]
+
+
+def model_features(url,model):
+    request=urllib.request.Request(url.rstrip('/')+'/api/show',json.dumps({'model':model}).encode(),{'Content-Type':'application/json'})
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(request,timeout=10) as response:
+        raw=response.read(1048577)
+    if len(raw)>1048576:raise ValueError('Ollama model metadata exceeds 1 MiB')
+    obj=json.loads(raw);features=obj.get('capabilities')
+    if not isinstance(features,list) or any(not isinstance(x,str) for x in features):
+        raise ValueError('Ollama model metadata has no valid capability list')
+    return frozenset(features)
 
 
 async def main():
@@ -58,6 +72,8 @@ async def main():
                    help="absolute Codex cwd (required without --guest-root; must match it in writable mode)")
     p.add_argument("--codex-cli", default=os.getenv("AGENT9_CODEX_CLI", "codex"),
                    help="Codex executable path or command name, without arguments")
+    p.add_argument('--host-workdir', help='isolated Debian build/project-copy directory; opt-in host execution and artifact publishing')
+    p.add_argument('--host-seconds', type=int, default=300)
     p.add_argument('--guest-workspace', choices=('bounded', 'full'), help='explicit guest execution namespace; disabled unless selected')
     p.add_argument('--guest-plumbing-policy', choices=('optional', 'disabled'), default='optional', help='allow shared guest plumbing at startup')
     p.add_argument('--guest-audio-policy', choices=('optional', 'disabled'), default='optional', help='bounded mode: allow Gerard audio startup selection, or forbid it')
@@ -123,6 +139,13 @@ async def main():
                 resources = ResourceRegistry(resources.resources)
             else:
                 resources = ResourceRegistry({'workspace': WorkspaceResource(workspace)})
+        if args.host_workdir:
+            from .hostworkspace import HostWorkspace
+            try:hostwork=HostWorkspace(args.host_workdir,files,args.host_seconds)
+            except (ValueError,OSError) as exc:p.error(str(exc))
+            configured=dict(resources.resources) if resources else {}
+            if 'host' in configured:p.error('host resource name is reserved')
+            configured['host']=hostwork;resources=ResourceRegistry(configured)
         if (args.web_fetch or args.web_search or args.windows) and "ollama" not in [args.backend, *args.enable_backend]:
             p.error("web/window tools require a registered Ollama backend")
         web = WebTools(args.web_search, os.getenv("AGENT9_BRAVE_API_KEY")) if args.web_fetch or args.web_search else None
@@ -138,10 +161,13 @@ async def main():
             elif name == "echo":
                 backends[name] = Echo()
             else:
-                backends[name] = Ollama(args.ollama_model or model or discover_model(),
+                selected_model=args.ollama_model or model or discover_model()
+                try:features=model_features(args.ollama_url,selected_model)
+                except (OSError,ValueError) as exc:p.error(f'Cannot inspect Ollama model capabilities: {exc}')
+                backends[name] = Ollama(selected_model,
                                         args.ollama_url, args.timeout, files=files, web=web,
                                         windows=WindowTools(files) if args.windows else None,
-                                        resources=ResourceTools() if resources else None, policy=policy, budgets=budgets, io_timeout=args.model_io_timeout)
+                                        resources=ResourceTools() if resources else None, policy=policy, budgets=budgets, io_timeout=args.model_io_timeout, vision="vision" in features)
         agent = Agent(timeout=args.timeout, backends=backends, default_backend=args.backend,
                       enable_windows=args.windows or args.resources_rio, resources=resources, workspace=workspace)
         server = await serve(agent, args.host, args.port)

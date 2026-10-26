@@ -1321,3 +1321,79 @@ closed that session while leaving QEMU alive. Updated host services were started
 with `--no-vm --timeout 0 --guest-timeout 1800`. The bridge currently awaits the
 outer-shell launcher. Live native build/UI and per-backend regression checks
 remain pending; saved files were not changed through an unmounted pathname.
+
+## 2026-10-26: automatic native webfs verified in rio
+
+209 tests passed in 16.572 seconds; git diff --check passed. Tests cover actual
+webfs startup helper code against mocked Plan9 operations, shared launch namespace,
+closed capture/extra descriptors, finite startup/probe waits, failure/no-retry
+paths, network-off discovery and full-mode inherited/unknown availability.
+Final native executor/helper sources compiled and linked with actual 6c/6l.
+
+Live workspace2 `4dc3877a7965899f15ea057c1c525149`, rio `/srv/rio.glenda.1208`,
+networking on: /mnt/web/clone and ctl were available without a manual webfs
+command. hget saved the local fixture; independent pinned 9P readback matched.
+Mothra launched via native window, its inner-rio label and HTTP200 were checked,
+and the operator confirmed the page displayed correctly. Original workspace1
+remained unchanged. Temporary HTTP fixture stopped after proof. Actual topng
+capture of its window2 produced a 4092-byte PNG, inspected successfully on host.
+This verifies native HTTP and image capture; no HTTPS/browser-wide compatibility
+or live model inference is claimed by this specific webfs record.
+
+## 2026-10-26: local vision, isolated host jobs and artifact publication
+
+Automated: **225 tests passed in 18.730s** with
+`python3 -m unittest discover -s tests -v`; git diff --check passed.
+New tests cover PNG validation/pixel transport, latest-image retention and
+turn-local history, image limits, incomplete token-budget replies, original
+tool-call argument retention, byte-versus-content publication notices, binary publication/exclusive creation/hash readback,
+mount-loss rejection, project-copy exclusions/preservation, real bubblewrap
+credential/environment/fd boundaries, global job capacity/ownership/cancellation,
+output/deadline cleanup, real 9P resource publication, and fake Codex through the
+actual STDIO MCP helper. Real FUSE tests exercised publication above 64 KiB and
+detach safety. Inference in these tests was fake; no paid service was used.
+
+Installed local model: qwen3-vl:4b-instruct-q4_K_M, ID 84f7ed8042fa. Ollama 0.40.8
+reported completion/vision/tools; ollama ps showed 4.3 GB, 100% GPU, 8192 context on
+the 10 GB RTX3080 during inference. This is observed residency, not a guarantee
+for all context/image workloads. Old Qwen retained. Native topng exists although
+its guessed installed manpage path did not.
+
+Live local inference: Qwen read both phrases from the actual Mothra PNG through
+guest_read_image. A separate real 9P host-resource turn then created demo.pdf,
+waited for process exit, ran pdftotext and published 3154 bytes to
+/usr/glenda/nueve/qwen-vl-artifact-catalog-20261026.pdf. Independent pinned guest
+readback SHA256 was 359e77a77c81160a59cf37e897a1648b52ed74a21f643013aee920e37b5160de.
+Independent pdfinfo confirmed one letter page; pdftotext found Demo and Built
+on Debian. A Poppler rendering was inspected and contained both lines legibly.
+
+The operator started a fresh native Gerard on isolated listener 5688, leaving
+existing 5645 sessions running. Its actual workspace was
+53b8fdd067d7312907341ba6a4b5926a, rio /srv/rio.glenda.1863, container 12,
+bounded with networking/audio/plumbing chosen on. These are recorded evidence,
+not future configuration. An initial host-submitted Qwen request to open and
+capture the PDF exhausted its generated-token budget after resource_list; no
+control write occurred. A subsequent explicit development resource request ran
+native window page on that PDF. Rediscovery found inner window 2 with the PDF
+label. Native topng produced a fresh 3504-byte,600x400 PNG at
+/usr/glenda/nueve/vision-live-pdf-20261026.png. Host image inspection verified the
+visible page, and another host-submitted Qwen turn on this same native client's
+conversation read its exact two lines using actual pixel input. Runtime image
+SHA256: c57ad7f0f2007404c80a49a73b54b2269c8419b350079a525adb1c155eda3836.
+This proves native rendering and image interpretation separately; it does not
+claim Qwen autonomously completed the whole open/capture sequence, nor a
+human-typed end-to-end workflow or new manual input/resize verification.
+
+Earlier unsuccessful experiments are retained in LESSONS.md: valid-but-blank
+PDFs, per-job /tmp confusion, incomplete tool generation, a history-normalization
+bug and mismatched catalog example paths. They were not accepted as success or
+automatically retried after unknown effects. The final simple catalog-based
+workflow succeeded; arbitrary document quality/model reliability remain limited.
+
+Deployment: updated server 5688 has Qwen/Codex, vision/host resources and fetch-only
+web access. It has no newly configured Brave key. Existing5645 server is not
+hot-reloaded. The original live FUSE daemon still has its 64 KiB file bound; all
+live PDFs/captures above were smaller. The 8 MiB bridge is tested but requires a
+coordinated host/bridge restart to activate in the main session. No live Codex
+image/artifact inference, remote inference or audible playback/recording was
+performed. New settings/device switches were not introduced by these features.

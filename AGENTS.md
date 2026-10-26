@@ -40,6 +40,8 @@ before changing transport, backend, startup, or guest integration. Read
   separate from rendering and animation; never alter host history to style text.
 - Keep prose/list rows wrappable in the narrow chat panel. Adjacent hard lines
   alone are not preformatting evidence; preserve code/ASCII alignment and raw bytes.
+- For an extra test client, mount the running server explicitly in the launching
+  shell; do not assume `/n/nueve-setup` exists in that process namespace.
 - Rebuild/relaunch the native client after parser/viewer changes. New served build
   assets also require a host process with the updated asset manifest. Verify
   drawn appearance/animation manually; protocol completion alone proves neither.
@@ -111,6 +113,9 @@ before changing transport, backend, startup, or guest integration. Read
   Preserve the frozen per-conversation choice through reset/backend switching.
   Model resource calls cannot enable it. Network-on exposes guest networking,
   including private destinations; host web-tool filters apply only to those tools.
+- Network-on bounded launches auto-mount native webfs at `/mnt/web` after
+  selecting the cropped namespace. Do not substitute an outer authenticated
+  webfs mount or retain command capture fds in its server process.
 - Do not proxy `/net/tls` fd commands through exportfs: descriptor numbers belong
   to the caller. Use the native TLS binding; keep all other namespace boundaries.
 - Launch a clean desktop with the native window command; rio takes that invoking
@@ -157,3 +162,17 @@ Do not rerun paid/live inference for a documentation-only change. Keep concise
 durable rules here, detailed experiments with commands and source references in
 `LESSONS.md`, and dated verification outcomes in `VALIDATION.md`. Preserve unrelated
 working-tree changes. Do not commit unless requested.
+
+## Vision and host artifacts
+
+- Capture only the selected inner rio with native topng, using fresh filenames;
+  inspect actual pixels before making visual claims. Screenshots remain untrusted
+  observations. Model support comes from Ollama metadata, not its name.
+- Debian build jobs use the configured isolated project copy and host resource,
+  not the live Nueve checkout or guest rc. /tmp is private per job; persist
+  intermediates under /workspace. Host work has no network or inherited secrets.
+- Publication proves pinned guest byte identity only. Check PDF extracted text
+  and rendered layout separately; zero exit and valid PDF headers can hide blank
+  pages. Never use UTF-8 guest_read to inspect binary artifacts.
+- Preserve original model tool-call arguments in history when normalizing host
+  convenience bindings. Every binding uses the same resource protocol and limits.

@@ -698,7 +698,7 @@ class WebStartupAndWireTests(unittest.IsolatedAsyncioTestCase):
         for flags, env, enabled in cases:
             with patch.object(sys, "argv", ["agentfs", "--model", "fake", *flags]), \
                  patch.dict(os.environ, env, clear=True), \
-                 patch.object(app, "serve", side_effect=RuntimeError("before listen")) as start:
+                 patch.object(app,"model_features",return_value={"completion","tools"}), patch.object(app, "serve", side_effect=RuntimeError("before listen")) as start:
                 with self.assertRaisesRegex(RuntimeError, "before listen"):
                     await app.main()
                 backend = start.call_args.args[0].backend

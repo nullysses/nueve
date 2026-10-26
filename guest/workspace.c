@@ -141,6 +141,42 @@ closeextras(int keep)
  free(d);
 }
 
+/* Native webfs uses this selected namespace, not an outer authenticated mount.
+ * Its launcher shares our namespace so its mount is visible to the caller;
+ * lib9p gives the serving process a private namespace and exits on last close. */
+static void
+startwebfs(void)
+{
+ int pid,fd,n;Waitmsg *w;char probe[32];
+ if(access("/bin/webfs",AEXIST)<0)sysfatal("networking requires installed /bin/webfs for /mnt/web");
+ pid=rfork(RFPROC|RFFDG|RFENVG); /* intentionally share this selected namespace */
+ if(pid<0)fail("fork native webfs");
+ if(pid==0){
+  closeextras(-1);
+  /* A persistent server must not hold the command's capture pipes open. */
+  close(0);close(1);close(2);
+  fd=open("/dev/null",ORDWR);
+  if(fd!=0 || dup(fd,1)<0 || dup(fd,2)<0)exits("webfs standard descriptors");
+  execl("/bin/webfs","webfs","-m","/mnt/web",nil);
+  exits("exec native webfs");
+ }
+ alarm(3000);
+ for(;;){
+  w=wait();if(w==nil)break;
+  if(w->pid==pid)break;
+  free(w);
+ }
+ alarm(0);
+ if(w==nil){postnote(PNPROC,pid,"kill");sysfatal("native webfs startup interrupted/timed out; not retried");}
+ if(w->msg[0])sysfatal("native webfs startup failed: %s",w->msg);
+ free(w);
+ if(access("/mnt/web/clone",AEXIST)<0)sysfatal("native webfs did not mount /mnt/web; not retried");
+ alarm(1000);fd=open("/mnt/web/clone",ORDWR);
+ if(fd<0)fail("native webfs clone");
+ n=read(fd,probe,sizeof probe);close(fd);alarm(0);
+ if(n<=0)sysfatal("native webfs clone is unavailable");
+}
+
 /* All provider descriptors are opened before the clean namespace is selected.
  * Each export is cropped; no ancestor contains a hidden full-guest root. */
 static void
@@ -199,6 +235,7 @@ bounded(char *window)
  putenv("user",user)<0 || putenv("objtype",arch?arch:"amd64")<0 || putenv("cputype",arch?arch:"amd64")<0)
   fail("selected environment variables");free(arch);
  if(chdir(cfg.cwd)<0)fail("bounded working directory");
+ if(cfg.network)startwebfs();
 }
 
 static void

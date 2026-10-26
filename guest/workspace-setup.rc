@@ -114,7 +114,7 @@ if(~ $gerard_network on){
 		exit network-unavailable
 	}
 	echo '-^/tls($|/)' > $base/network-pattern
-	mkdir -p $root/net
+	mkdir -p $root/net $root/mnt/web
 	srvfs -P $base/network-pattern $prefix.net /net
 	if(! ~ $status '')
 		exit network-export

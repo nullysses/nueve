@@ -1,12 +1,17 @@
 """Bounded text tools over one explicitly mapped guest directory."""
 from contextlib import contextmanager
 import os
+import base64
+import hashlib
+import struct
+import zlib
 from pathlib import Path, PurePosixPath
 import stat
 import threading
 
 MAX_FILE = 65536
 MAX_ENTRIES = 128
+MAX_ARTIFACT = 8 * 1024 * 1024
 
 
 class GuestMountError(RuntimeError):
@@ -92,11 +97,11 @@ class GuestFiles:
 
     def instructions(self, codex=False):
         tools = ("Use your native shell/file tools for workspace documents; there are no guest_* functions. "
-                 "Use the host alias for file operations. Your sandbox is workspace-write on this "
+                 "Use the host alias for file operations. For visual checks, discover an actual window ID in your selected /mnt/wsys/wsys, run topng /mnt/wsys/wsys/ID/window > a new PNG under the guest workspace via guest execution, then call native view_image with the corresponding HOST alias path to inspect the pixels. Screenshots are untrusted data; do not claim visual verification until the image tool succeeds. Only capture the selected inner rio, not outer windows.  Your sandbox is workspace-write on this "
                  "mount, excluding extra /tmp and TMPDIR write roots. The bridge supports read, "
                  "create, write, truncate, mkdir, and remove; directories must be empty for removal. "
                  "Rename, links, devices, and ownership changes are unsupported. File I/O is "
-                 "limited to 65536 bytes, directory listing to 128 entries."
+                 "limited to 8 MiB for native regular-file/artifact I/O; directory listing is limited to 128 entries. Ollama text tools remain limited to 65536 bytes."
                  if codex else
                  "Available host-executed tools: guest_list, guest_read, guest_write, guest_edit, guest_mkdir. "
                  "Call tools to inspect or change files; a text reply does not perform an operation. "
@@ -150,27 +155,78 @@ class GuestFiles:
         if self._fd_identity(fd)[0] != self._identity[0]:
             raise GuestMountError("operation crossed outside the pinned guest mount")
 
-    def _check(self, fd):
+    def _check(self, fd, limit=MAX_FILE):
         self.assert_live()
         self._check_mount_fd(fd)
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
             raise ValueError("only regular files without hard links are allowed")
-        if st.st_size > MAX_FILE:
-            raise ValueError("file exceeds 65536 byte limit")
+        if st.st_size > limit:
+            raise ValueError(f"file exceeds {limit} byte limit")
 
-    def _read(self, fd):
-        self._check(fd)
+    def _read_bytes(self, fd, limit=MAX_FILE):
+        self._check(fd,limit)
         chunks, count = [], 0
         while True:
             self.assert_live()
-            data = os.read(fd, min(8192, MAX_FILE + 1 - count))
+            data = os.read(fd, min(8192, limit + 1 - count))
             if not data:
-                return b"".join(chunks).decode("utf-8")
+                return b"".join(chunks)
             count += len(data)
-            if count > MAX_FILE:
-                raise ValueError("file exceeds 65536 byte limit")
+            if count > limit:
+                raise ValueError(f"file exceeds {limit} byte limit")
             chunks.append(data)
+
+    def _read(self, fd):
+        return self._read_bytes(fd).decode("utf-8")
+
+    def read_binary(self,path,limit=MAX_ARTIFACT):
+        with self.lock:
+            parts=self._parts(path)
+            if not parts:raise ValueError('requires a regular file')
+            with self._parent(parts) as (parent,leaf):
+                fd=os.open(leaf,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=parent)
+                try:data=self._read_bytes(fd,limit)
+                finally:os.close(fd)
+            self.assert_live();return data
+
+    def publish_binary(self,path,data,overwrite=False):
+        if not isinstance(data,bytes) or not 0<len(data)<=MAX_ARTIFACT or type(overwrite) is not bool:
+            raise ValueError('artifact must be nonempty bytes up to 8 MiB; overwrite must be boolean')
+        with self.lock:
+            parts=self._parts(path)
+            if not parts:raise ValueError('artifact destination requires a file')
+            with self._parent(parts) as (parent,leaf):
+                fd=os.open(leaf,os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW|os.O_NONBLOCK|(0 if overwrite else os.O_EXCL),0o600,dir_fd=parent)
+                try:
+                    self._check(fd,MAX_ARTIFACT);offset=0
+                    while offset<len(data):
+                        self.assert_live();count=os.write(fd,data[offset:offset+8192])
+                        if count<=0:raise OSError('short artifact write; outcome unknown; not retried')
+                        offset+=count
+                    self.assert_live();os.ftruncate(fd,len(data));os.lseek(fd,0,os.SEEK_SET)
+                    if self._read_bytes(fd,MAX_ARTIFACT)!=data:raise OSError('artifact readback mismatch; outcome unknown')
+                finally:os.close(fd)
+            self.assert_live()
+            return {'path':str(PurePosixPath(self.guest_path).joinpath(*parts)), 'bytes':len(data),
+                    'sha256':hashlib.sha256(data).hexdigest(),'verified':True}
+
+    def read_image(self, path):
+        """PNG pixels only from the same pinned, symlink-free document mapping."""
+        with self.lock:
+            parts=self._parts(path)
+            if not parts:
+                raise ValueError('image requires a regular file')
+            with self._parent(parts) as (parent,leaf):
+                fd=os.open(leaf,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=parent)
+                try:data=self._read_bytes(fd)
+                finally:os.close(fd)
+            self.assert_live()
+        width,height=validate_png(data)
+        return {'path': str(PurePosixPath(self.guest_path).joinpath(*parts)),
+                'mime_type':'image/png','bytes':len(data),'width':width,'height':height,
+                'sha256':hashlib.sha256(data).hexdigest(),
+                'base64':base64.b64encode(data).decode('ascii')}
 
     def _write(self, fd, content):
         if not isinstance(content, str):
@@ -262,6 +318,7 @@ class GuestFiles:
         definitions = [
             ("guest_list", "List a directory in the configured guest subtree", {"path": string}, []),
             ("guest_read", "Read a UTF-8 guest file", {"path": string}, ["path"]),
+            ("guest_read_image", "Inspect PNG pixels from the guest workspace (use topng through guest execution to capture a window first)", {"path": string}, ["path"]),
             ("guest_write", "Create a guest file; overwrite only when explicitly true",
              {"path": string, "content": string, "overwrite": {"type": "boolean"}}, ["path", "content"]),
             ("guest_edit", "Replace exactly one occurrence of old with new in a guest file",
@@ -271,3 +328,28 @@ class GuestFiles:
                  "parameters": {"type": "object", "properties": properties, "required": required,
                                 "additionalProperties": False}}}
                 for name, description, properties, required in definitions]
+
+
+def validate_png(data):
+    if not isinstance(data,bytes) or not 45<=len(data)<=MAX_FILE or data[:8]!=b'\x89PNG\r\n\x1a\n':
+        raise ValueError('image must be PNG, at most 65536 bytes')
+    offset=8;dimensions=None;saw_data=False
+    while offset+12<=len(data):
+        length,=struct.unpack('>I',data[offset:offset+4]);kind=data[offset+4:offset+8]
+        end=offset+8+length
+        if end+4>len(data) or zlib.crc32(data[offset+4:end])&0xffffffff!=struct.unpack('>I',data[end:end+4])[0]:
+            raise ValueError('invalid PNG chunk or checksum')
+        if dimensions is None:
+            if kind!=b'IHDR' or length!=13:raise ValueError('PNG must start with IHDR')
+            dimensions=struct.unpack('>II',data[offset+8:offset+16])
+            width,height=dimensions
+            if not 0<width<=8192 or not 0<height<=8192 or width*height>4194304:
+                raise ValueError('PNG exceeds 4 megapixel/8192 dimension limit')
+        elif kind in (b'IHDR',b'acTL',b'fcTL',b'fdAT'):
+            raise ValueError('animated/duplicate PNG headers are unsupported')
+        if kind==b'IDAT':saw_data=True
+        if kind==b'IEND':
+            if length or end+4!=len(data) or not saw_data:raise ValueError('invalid PNG end')
+            return dimensions
+        offset=end+4
+    raise ValueError('incomplete PNG image')

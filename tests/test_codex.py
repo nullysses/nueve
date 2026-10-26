@@ -258,7 +258,7 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
                 args = ["agentfs", "--backend", backend, "--codex-workdir", workdir]
                 with patch.object(sys, "argv", args), patch.dict(os.environ, {}, clear=True), \
                      patch.object(app, "discover_model", return_value="installed-qwen") as discover, \
-                     patch.object(app, "serve", side_effect=RuntimeError("before listen")) as serve_mock:
+                     patch.object(app,"model_features",return_value={"completion","tools"}), patch.object(app, "serve", side_effect=RuntimeError("before listen")) as serve_mock:
                     with self.assertRaisesRegex(RuntimeError, "before listen"):
                         await app.main()
                     self.assertEqual(type(serve_mock.call_args.args[0].backend).__name__.lower(), expected)

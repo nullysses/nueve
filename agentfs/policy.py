@@ -96,14 +96,14 @@ class WebAuthority:
     def __init__(self, request, files):
         self.request = request
         text = re.sub(r'https?://\S+', '', request)
-        self.save = bool(re.search(r'\b(save|write|store|download|export|record|append|edit|update|replace|create)\b', text, re.I))
+        self.save = bool(re.search(r'\b(save|write|store|download|export|record|append|edit|update|replace|create|generate|make|publish|convert|build)\b', text, re.I))
         self.display = bool(re.search(r'\b(display|show|window|windows)\b', text, re.I))
         self.control = self.save or self.display or bool(re.search(
             r'\b(set|adjust|enable|disable|turn|configure|control|operate|send|start|stop|play|pause)\b', text, re.I))
         self.targets = set()
         self.directories = set()
         if files:
-            candidates = re.findall(r'`([^`\n]+)`|"([^"\n]+)"|\'([^\'\n]+)\'|((?:/[\w./-]+)|(?:[\w.-]+/)+[\w.-]+|[\w.-]+\.(?:txt|md|rst|json|csv|py|c|rc|html|asc|art|log|text)\b)', text)
+            candidates = re.findall(r'`([^`\n]+)`|"([^"\n]+)"|\'([^\'\n]+)\'|((?:/[\w./-]+)|(?:[\w.-]+/)+[\w.-]+|[\w.-]+\.(?:txt|md|rst|json|csv|py|c|rc|html|asc|art|log|text|pdf|png|jpg|jpeg|svg|ps|docx)\b)', text)
             for group in candidates:
                 path = next((part for part in group if part), '').rstrip('.,;:!?')
                 if '/' not in path and '.' not in path:
@@ -160,6 +160,13 @@ class WebAuthority:
                 words = literal_words(args.get('message', ''))
                 if 'cat' in words and self.targets and tuple(self.files._parts(words[-1])) not in self.targets:
                     raise ValueError('display target is outside the current user\'s named destinations')
+            elif resource == 'host':
+                try:operation=json.loads(args.get('message','{}'))
+                except (ValueError,AttributeError):raise ValueError('host control requires trusted JSON format') from None
+                if operation.get('op') not in ('status','wait','cancel') and not (self.control or self.save or bool(re.search(r'\b(create|generate|make|build|compile|run|execute|publish|export|convert|edit|write)\b',self.request,re.I))):
+                    raise ValueError('post-web host operation requires current-user creation/execution intent; pages cannot authorize it')
+                if operation.get('op')=='publish':
+                    self.check('guest_write',{'path':operation.get('path',''),'overwrite':operation.get('overwrite',False)})
             elif resource == 'workspace':
                 try:
                     operation = json.loads(args.get('message', '{}')).get('op')
@@ -227,6 +234,14 @@ class TurnReport:
                                      guest_state=value['result'].get('state'),
                                      control_op=value['result'].get('control_op'),
                                      workspace_id=value['result'].get('workspace_id'))
+                    if isinstance(value.get('result'),dict) and value['result'].get('execution_host')=='Debian':
+                        host_result=value['result']
+                        event['execution_host']='Debian';event['host_state']=host_result.get('state')
+                        event.pop('guest_state',None)
+                        if host_result.get('state')=='published':
+                            event.update(artifact_path=host_result['path'],bytes=host_result['bytes'],
+                                         sha256=host_result['sha256'],bytes_verified=host_result['bytes_verified'],
+                                         content_verified=host_result['content_verified'])
                     if isinstance(value.get('result'), dict) and 'window_id' in value['result']:
                         event['window_id'] = value['result']['window_id']
                         for key in ('displayed_bytes', 'displayed_sha256'):
@@ -237,6 +252,8 @@ class TurnReport:
                     for key in ('displayed_bytes', 'displayed_sha256'):
                         if key in value:
                             event[key] = value[key]
+                elif event['tool']=='guest_read_image':
+                    event.update(verified=True,image_sha256=value['sha256'],image_bytes=value['bytes'],width=value['width'],height=value['height'])
                 elif event['tool'] in ('guest_write', 'guest_edit'):
                     event.update(verified=True, bytes=value['bytes'])
 

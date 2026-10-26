@@ -262,7 +262,7 @@ class RegistryMetadataTests(unittest.TestCase):
             self.assertEqual(c["guest_namespace"]["host_path"], directory)
             self.assertEqual(c["permissions"]["sandbox"], "workspace-write")
             self.assertEqual(c["protocol"]["global_jobs"], 2)
-            self.assertEqual(c["limits"]["file_bytes"], 65536)
+            self.assertEqual(c["limits"]["file_bytes"], 8*1024*1024)
             self.assertNotIn("private-cli-secret", json.dumps(c))
             agent.select_backend(s, "ollama")
             c = agent.capabilities(s)
@@ -298,7 +298,7 @@ class RegistryStartupTests(unittest.IsolatedAsyncioTestCase):
                         "--codex-workdir", directory, "--model", "default-model"]
                 with patch.object(sys, "argv", args), patch.dict(os.environ, {}, clear=True), \
                      patch.object(app, "discover_model", return_value="discovered-qwen") as discover, \
-                     patch.object(app, "serve", side_effect=RuntimeError("before listen")) as start:
+                     patch.object(app,"model_features",return_value={"completion","tools"}), patch.object(app, "serve", side_effect=RuntimeError("before listen")) as start:
                     with self.assertRaisesRegex(RuntimeError, "before listen"):
                         await app.main()
                     agent = start.call_args.args[0]
@@ -314,7 +314,7 @@ class RegistryStartupTests(unittest.IsolatedAsyncioTestCase):
             args += ["--ollama-model", "explicit-qwen", "--codex-model", "explicit-codex"]
             with patch.object(sys, "argv", args), patch.dict(os.environ, {}, clear=True), \
                  patch.object(app, "discover_model") as discover, \
-                 patch.object(app, "serve", side_effect=RuntimeError("before listen")) as start:
+                 patch.object(app,"model_features",return_value={"completion","tools"}), patch.object(app, "serve", side_effect=RuntimeError("before listen")) as start:
                 with self.assertRaises(RuntimeError):
                     await app.main()
                 agent = start.call_args.args[0]

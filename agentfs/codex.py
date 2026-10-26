@@ -12,6 +12,7 @@ import time
 
 from .protocol import MAX_RESPONSE
 from .registry import guest_capabilities
+from .guestfiles import MAX_ARTIFACT
 from .resources import current_resources, drain_resources
 from .policy import Policy, Budgets
 
@@ -46,12 +47,13 @@ class Codex:
         limits = {"context_bytes": MAX_CONTEXT, "stdout_bytes": self.max_stdout,
                   "stderr_bytes": self.max_stderr, "timeout_seconds": self.timeout or None, "deadline_enabled": bool(self.timeout)}
         if self.files:
-            limits.update(file_bytes=65536, directory_entries=128)
+            limits.update(file_bytes=MAX_ARTIFACT, directory_entries=128)
         guest = guest_capabilities(self.files, native=True)
         if self.resources:
             guest["operations"] += list(self.resources.names)
             limits.update(resource_calls=self.budgets.tool_calls)
-        return {"kind": "codex", "model": self.model, 'policy': self.policy.public(),
+        return {"kind": "codex", "model": self.model,
+                "vision": {"input": "native view_image on host-mapped workspace PNGs", "model_support_verified": False, "capture": "topng through guest workspace execution"}, 'policy': self.policy.public(),
                 'budget_scope': 'one CLI invocation; resource MCP calls counted; native CLI tool/reply/token counts not observed',
                 "windows": {"configured": False},
                 "resource_tools": self.resources.capabilities() if self.resources else {"configured": False},

@@ -16,6 +16,7 @@ import urllib.request
 from agentfs.guestfiles import GuestFiles
 from agentfs.ninep import ASSETS
 from agentfs.workspace import WorkspaceConfig
+from agentfs.policy import Budgets
 from tools.p9client import Client
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -195,12 +196,28 @@ def workspace_arguments(args):
     return result
 
 
+def prepare_host_workspace(target):
+    target=Path(target).resolve()
+    if target.exists():
+        if not target.is_dir():raise ValueError('host workdir is not a directory')
+        return target
+    target.parent.mkdir(parents=True,exist_ok=True)
+    def excluded(directory,names):
+        hidden={'.git','.runtime','.aws','.codex','.agents','.venv','venv','__pycache__','.env','.pytest_cache'}
+        return [n for n in names if n in hidden or n.startswith('.env.') or n.endswith('.pyc') or Path(directory,n).is_symlink()]
+    shutil.copytree(ROOT,target,ignore=excluded)
+    return target
+
+
 def run(args):
     if args.vm_audio and args.no_vm:
         raise ValueError('--vm-audio configures a newly launched VM; omit it with --no-vm')
     if args.vm_audio and vm_running(args.disk):
         raise RuntimeError('VM already running: audio hardware requires a clean guest shutdown and VM restart; no running VM was changed')
+    Budgets.configured(args.budget_preset,tool_calls=args.tool_calls,model_replies=args.model_replies,
+                       generated_tokens=args.generated_tokens,context_tokens=args.context_tokens)
     workspace_args = workspace_arguments(args)
+    host_workspace=None if args.no_host_workspace else prepare_host_workspace(args.host_workdir)
     for executable in ("ollama", "codex", "bwrap"):
         if not shutil.which(executable):
             raise RuntimeError(f"Required program missing: {executable}")
@@ -249,6 +266,9 @@ def run(args):
                    "--web-fetch", "--resources-rio", '--policy', args.policy, '--budget-preset', args.budget_preset, '--timeout', str(args.timeout),
                    '--model-io-timeout', str(args.model_io_timeout)]
         command += workspace_args
+        for name in ('tool_calls','model_replies','generated_tokens','context_tokens'):
+            if getattr(args,name) is not None:command+=['--'+name.replace('_','-'),str(getattr(args,name))]
+        if host_workspace:command+=['--host-workdir',str(host_workspace)]
         if args.ollama_model:
             command += ["--ollama-model", args.ollama_model]
         session.start("agent", command)
@@ -270,11 +290,16 @@ def main():
     p.add_argument('--vm-audio', nargs='?', const='pa', choices=('pa','pipewire','alsa','none'),
                    help='add output-only HDA sound on a new VM launch (default backend: pa)')
     p.add_argument("--disk", type=Path, default=Path.home() / "VMs/9front/disk.qcow2")
-    p.add_argument("--ollama-model", help="exact installed model; otherwise discover Qwen")
+    p.add_argument("--ollama-model", default=os.getenv("AGENT9_OLLAMA_MODEL","qwen3-vl:4b-instruct-q4_K_M"), help="exact installed model; otherwise discover Qwen")
     p.add_argument("--guest-timeout", type=float, default=1800)
     p.add_argument("--timeout", type=float, default=0, help="overall task deadline; 0 (default) waits until completion/cancel")
     p.add_argument("--model-io-timeout", type=float, default=600, help="finite Ollama socket I/O wait")
-    p.add_argument('--policy', choices=('strict', 'experimental'), default='experimental')
+    p.add_argument('--host-workdir',type=Path,default=RUNTIME/'host-work',help='isolated build/project-copy directory')
+    p.add_argument('--no-host-workspace',action='store_true',help='disable Debian build/artifact resource')
+    p.add_argument('--context-tokens',type=int,default=8192)
+    for flag in ('tool-calls','model-replies','generated-tokens'):
+        p.add_argument('--'+flag,type=int)
+    p.add_argument('--policy' , choices=('strict', 'experimental'), default='experimental')
     p.add_argument('--budget-preset', choices=('standard', 'development'), default='development')
     p.add_argument('--guest-workspace', choices=('bounded', 'full', 'none'), default='bounded',
                    help='selected guest environment; none retains the original desktop client')

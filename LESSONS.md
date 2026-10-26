@@ -1640,3 +1640,140 @@ At this record the bridge is waiting again. Native C build, visual layout/input,
 settings interaction and plumbing transport/delivery still need that connection;
 do not treat the 206 passing host tests as those proofs. Do not write through the
 unmounted host path or silently restart a guest workspace to repair this.
+
+## 2026-10-26: network-on needs native webfs; topng is a visual observation
+
+The active bounded workspace1 (`d4a306e2…`, `/srv/rio.glenda.516`) had networking
+on and /net but no /mnt/web. Installed manuals were copied with guest execution
+into `gerard-webfs-manuals-20261026.txt` and read through the verified mount.
+`/sys/man/4/webfs` and `/sys/man/1/mothra` confirm Mothra's default /mnt/web and
+webfs clone/ctl/body semantics. The actual webfs implementation is
+[fs.c](https://github.com/9front/9front/blob/front/sys/src/cmd/webfs/fs.c), not the
+guessed main.c (404). Official http.c and lib9p/post.c were also inspected.
+
+An outer webfs service could carry outer cookies/authentication state. The fix
+starts `/bin/webfs -m /mnt/web` only after bounded namespace selection, native
+TLS binding, driver masking, environment setup and cwd. Its launcher must share
+the caller's namespace; RFNAMEG here would hide the mount. It closes inherited
+extra fds and redirects standard fds to null so the serving process cannot keep
+job capture collectors open. Startup/clone checks are bounded; failures are not
+silently retried. Each selected launch namespace gets its own service, inherited
+by ordinary children. Full mode inherits unchanged; network-off does not mount it.
+Native fsstart unmounts the server's own mount reference and fsend ends its group
+when client references disappear. Detached apps may retain their mounts.
+
+The actual final workspace.c/windows.c and extracted helper were compiled/linked
+with 9front 6c/6l in experiment directory `gerard-webfs-build-20261026`. A native
+helper fetched a loopback-only fixture via hget and a separately pinned 9P
+readback matched its HTML. The first test command lost inner rc quotes through
+host shell concatenation: hget printed usage, despite the compound final exit
+being empty. It was not a successful fetch. Subsequent commands used argv lists
+and unique output files; no uncertain mutation was retried.
+
+The initial extra-client command assumed /n/nueve-setup existed in the operator's
+outer namespace. It did not. The corrected commands were:
+
+```rc
+srv -n tcp!10.0.2.2!5645 gerard-webfs /n/gerard-webfs
+rc /n/gerard-webfs/chat.rc tcp!10.0.2.2!5645
+```
+
+The operator started networking on, producing workspace2
+`4dc3877a7965899f15ea057c1c525149`, actual `/srv/rio.glenda.1208`, container7.
+Without manually starting webfs, these commands succeeded:
+
+```rc
+ls -l /mnt/web/clone; cat /mnt/web/ctl
+hget http://10.0.2.2:42583/ > gerard-webfs-build-20261026/automatic-fresh.html
+window mothra -k http://10.0.2.2:42583/
+```
+
+Separate mounted-file readback matched the fixture, the HTTP server recorded 200,
+and that rio's window2 label identified Mothra and its URL. Original workspace1
+still lacked webfs; it was not hot-modified. The user confirmed the page displayed
+correctly. The temporary fixture has since been stopped; its historical port is
+not configuration. No external website, HTTPS, or paid inference was used for
+this webfs proof. 209 tests passed in 16.572 seconds including actual helper code
+compiled with mocked Plan9 primitives for fd hygiene, mount readiness and errors.
+
+The user then explicitly required standard visual inspection, not a startup
+option. This real guest command captured only the identified Mothra window:
+
+```rc
+topng /mnt/wsys/wsys/2/window > gerard-webfs-build-20261026/mothra-window.png
+```
+
+The file was 4092 bytes and was copied through a verified/pinned mount to
+/tmp/gerard-mothra-window.png. Actual image inspection showed the expected
+heading and sentence. /sys/man/1/topng did not exist; do not claim that manual was
+read. This is a scoped native window capture, not a screenshot of the Debian
+host or an outer rio desktop. Rediscover window/service identities for new work.
+
+## 2026-10-26: actual pixels and host artifact creation
+
+Applied when adding local vision and Debian-generated artifacts to Gerard.
+The actual installed `/bin/topng` worked even though `/sys/man/1/topng` was
+absent. In the selected live workspace, the successful command was:
+
+```rc
+topng /mnt/wsys/wsys/2/window > gerard-webfs-build-20261026/mothra-window.png
+```
+
+Window 2 was rediscovered in that workspace, not assumed from historical logs.
+Pinned GuestFiles.read_binary copied the 4092-byte PNG to the host; direct image
+inspection showed the Mothra fixture. Local qwen3-vl:4b-instruct-q4_K_M then
+read the same two page phrases through guest_read_image, with actual pixels on
+the Ollama tool message's images field. Do not substitute a filename or model
+prose for image input. `ollama ps` subsequently showed 4.3 GB, 100% GPU, 8192 context
+on this 10 GB RTX3080; this is a residency check, not a worst-case VRAM guarantee.
+
+References: https://ollama.com/library/qwen3-vl:4b-instruct-q4_K_M and
+https://docs.ollama.com/capabilities/vision ; official Codex native view_image
+guidance: https://developers.openai.com/cookbook/examples/gpt-5/codex_prompting_guide .
+Installed Codex 0.164.0 help was inspected; no new invocation flags were guessed.
+No live Codex model call was made.
+
+The first host sandbox launch failed because an empty masking directory inside
+the new sandbox was used as a ro-bind source: bwrap sources are host paths.
+A host-owned TemporaryDirectory outside the writable worker root fixed it.
+Host jobs now see /workspace writable, /guest read-only and per-job /tmp.
+This matters for all generic build programs; placing intermediates in /tmp
+and reading them from a later job failed correctly. Inherit neither environment
+credentials nor extra descriptors. Test these boundaries with real bubblewrap.
+
+The first Qwen PDF publication copied 2565 bytes correctly but pdftotext returned
+only a formfeed: valid PDF, blank page. Model success prose did not establish
+content. Later diagnostics exposed a reply-token exhaustion, original tool-call
+arguments being overwritten during alias normalization, and inconsistent example
+paths (creation demo.pdf vs publication artifacts/demo.pdf). Keep dispatch
+normalization separate from model history, and keep examples executable together.
+No automatic mutation retry was added.
+
+After those corrections, a fresh one-turn local-Qwen test over real 9P ran the
+Python/PostScript example through host_run, waited using host_job, extracted text
+with pdftotext, and host_publish copied demo.pdf into the guest. Independent
+readback gave 3154 bytes, SHA256
+359e77a77c81160a59cf37e897a1648b52ed74a21f643013aee920e37b5160de.
+The exact guest path is /usr/glenda/nueve/qwen-vl-artifact-catalog-20261026.pdf.
+Independent host validation of the pinned published copy:
+
+```sh
+pdfinfo /tmp/gerard-qwen-published.pdf
+pdftotext /tmp/gerard-qwen-published.pdf -
+pdftoppm -scale-to 900 -png -singlefile /tmp/gerard-qwen-published.pdf /tmp/gerard-qwen-published
+```
+
+One letter page contained Demo and Built on Debian.; the rendered PNG was
+visually inspected without clipping. This proves this small workflow, not
+arbitrary PDF quality or live native-page drawing. Model attempts/failures were
+local and unpaid. The generic host resource, binary publication and fake-Codex
+MCP path have automated coverage; live Codex image/artifact inference is separate.
+
+The fresh native-client test on 5688 also demonstrated a limitation: the combined
+open-and-capture Qwen request exhausted its generated-token budget after discovery
+and made no control write. Do not label that an unavailable filesystem tool or
+pretend the viewer opened. An explicit development resource call then executed
+window page; rediscovered window 2 was captured with topng, and Qwen successfully
+read both lines from the fresh 3504-byte image. These are separate tests, not
+proof of one autonomous multi-step turn. Existing chat/main bridge were preserved;
+the latter needs a coordinated restart before its new 8 MiB bound applies.
