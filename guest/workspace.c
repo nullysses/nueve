@@ -22,7 +22,7 @@ enum { Maxcmd=384, Maxout=1024, Maxjobs=8 };
 typedef struct Config Config;
 struct Config {
  char identity[33], profile[16], cwd[193], base[512], wsys[128];
- int seconds, output, jobs, version, network;
+ int seconds, output, jobs, version, network, audio;
 };
 static Config cfg;
 static int channel=-1, stopped, cancelled, alarmed, keepproviders;
@@ -96,7 +96,7 @@ readconfig(char *text, int publish)
 {
  char *line,*next,*fields[9], file[600], devices[2048],services[2048];
  int n;
- devices[0]=services[0]=0;cfg.network=0;
+ devices[0]=services[0]=0;cfg.network=0;cfg.audio=0;
  next=strchr(text,'\n');if(next)*next++=0;
  n=tokenize(text,fields,nelem(fields));
  if(n!=7 || (strcmp(fields[0],"v1") && strcmp(fields[0],"v2")) || strlen(fields[1])!=32)sysfatal("invalid workspace config");
@@ -112,6 +112,7 @@ readconfig(char *text, int publish)
  for(line=next;line && *line;line=next){
   next=strchr(line,'\n');if(next)*next++=0;
   n=tokenize(line,fields,5);
+  if(n==2 && !strcmp(fields[0],"audio") && !strcmp(fields[1],"on")){cfg.audio=1;continue;}
   if(n==2 && !strcmp(fields[0],"network") && !strcmp(fields[1],"on")){cfg.network=1;continue;}
   if(n==4 && !strcmp(fields[0],"service")){
    n=strlen(services);snprint(services+n,sizeof services-n,"%s:%s:%s\n",fields[1],fields[2],fields[3]);continue;
@@ -410,7 +411,7 @@ worker(char *token, char *command, char *cwd, int seconds, int graphical, int la
 static void
 unpostproviders(void)
 {
- static char *owned[]={"root","bin","rc","lib","man","include","syslib","amd64","386","work","devread","devwrite",
+ static char *owned[]={"root","bin","rc","lib","man","include","syslib","amd64","386","amd64lib","386lib","work","devread","devwrite",
   "service1","service2","service3","service4","service5","service6","service7","service8","net","netalt"};
  char p[256];int i;
  for(i=0;i<nelem(owned);i++){
@@ -537,6 +538,8 @@ start(char *agentroot, char *session)
 {
  char cwd[512],binary[600],file[600],text[4096],saved[4096],configfile[600],init[1800],*wsys,*realinterpreter,ready[128];
  int fd,pid,i,outer;
+ char audiosource[600];
+ static char *audiofiles[]={"audio","audioctl","audiostat","volume"};
  if(getwd(cwd,sizeof cwd)==nil)fail("build directory");
  snprint(configfile,sizeof configfile,"%s/%s/workspace-config",agentroot,session);
  if(readfile(configfile,text,sizeof text)<=0)fail("host workspace configuration");
@@ -552,6 +555,20 @@ start(char *agentroot, char *session)
  putenv("GERARD_BASE",cfg.base);putenv("gerard_base",cfg.base);putenv("gerard_profile",cfg.profile);
  putenv("gerard_identity",cfg.identity);putenv("gerard_cwd",cfg.cwd);
  putenv("gerard_network",cfg.network?"on":"off");
+ putenv("gerard_audio",cfg.audio?"on":"off");
+ if(cfg.audio && !strcmp(cfg.profile,"bounded")){
+  strcpy(audiosource,"/dev");
+  if(access("/dev/audio",AEXIST)<0){
+   path(audiosource,sizeof audiosource,"audio-source");
+   fd=create(audiosource,OREAD,DMDIR|0700);if(fd<0)fail("audio staging directory");close(fd);
+   if(bind("#A",audiosource,MREPL)<0)sysfatal("Gerard audio unavailable: no configured /dev/audio and cannot attach #A: %r");
+  }
+  for(i=0;i<nelem(audiofiles);i++){
+   snprint(file,sizeof file,"%s/%s",audiosource,audiofiles[i]);
+   if(access(file,AEXIST)<0)sysfatal("Gerard audio unavailable: %s is missing in the selected guest audio source",file);
+  }
+  putenv("gerard_audio_source",audiosource);
+ }
  wsys=getenv("wsys");if(!wsys)sysfatal("no invoking rio service");putenv("GERARD_OUTERWSYS",wsys);free(wsys);
  snprint(init,sizeof init,"exec %s/gate init %s %s",cfg.base,agentroot,session);putenv("GERARD_INIT",init);
  pid=rfork(RFPROC|RFFDG|RFNAMEG|RFENVG|RFNOTEG|RFNOWAIT);

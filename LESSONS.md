@@ -1387,3 +1387,128 @@ and input lifecycle distinct from rio drawing, inspect actual window identities,
 respect current-window control rules, and distinguish classification bugs from
 backend permissions. This is initial placement, not enforced reserved space or
 persistent tiling; native application placement remains under rio/user control.
+
+## 2026-10-25: link libraries and audio omitted from bounded experiments
+
+The active experiment was Codex on host5684/conversation3, actual
+`/srv/rio.glenda.49468`, workspace42f112fc…. Its host device list was empty.
+Independent guest execution confirmed `/amd64/lib/libc.a` and all four normal
+audio files were absent; this was namespace construction, not a Codex refusal.
+The installed `/sys/man/3/audio` lists `/dev/audio`, `/dev/audioctl`,
+`/dev/audiostat` and `/dev/volume`. `aud` is not that standard device pathname;
+installed audio programs were listed under `/bin/audio`, including pcmconv,
+wavdec and mixfs. No unsupported alias or new per-application tool was invented.
+
+The profile had exposed `/amd64/include` and `/386/include`, but not architecture
+link libraries. Setup now adds read-only srvfs projections for installed
+`/amd64/lib` and `/386/lib`, and cleans their owned services with the workspace.
+This grants no write access to guest system libraries and does not route guest
+compilers to Debian. Existing 24 native provider descriptors still suffice for
+the maximum eight custom services, both network trees and both library trees.
+
+The user chose **“Startup audio choice, default off.”** Native startup now uses
+the same small prompt helper for networking and audio, selecting before the
+shared config freeze. `/audio` reports state; it cannot hot-enable the group.
+The host can disable the optional group. Explicit host audio device mappings
+remain mapped with their existing read/readwrite rights; the UI cannot turn a
+read-only mapping into broad audio I/O. Full guest mode inherits audio as before.
+Model resource tools cannot select audio policy.
+
+For on, native bootstrap selects complete configured `/dev` audio files, or a
+private `#A` attachment if `/dev/audio` is absent. It checks all four paths before
+starting rio; no boot/login namespace or QEMU hardware is modified. Only the
+named files are projected, audiostat read-only and the others with their native
+I/O/control rights. Raw driver reopening remains masked. Selected access does
+not prove a working card, free/exclusive device, successful writes or audible
+playback. Do not read raw audio or play samples merely to inspect availability.
+
+The initial inspected guest commands were:
+
+```rc
+ls -l /dev/aud /dev/audio /dev/audioctl /dev/audiostat /dev/volume /amd64/lib/libc.a
+whatis aud
+sed -n 1,65p /sys/man/3/audio
+sed -n 60,145p /sys/man/3/audio
+ls /bin/*audio*
+```
+
+Their stderr confirmed omissions. Later successful commands can mask an earlier
+failure in compound rc exit status; read stderr and operation-specific evidence.
+The read-only installed manual describes audioctl as driver-specific and
+undocumented; do not invent accepted control commands from that description.
+No playback or recording was performed during inspection.
+
+Automated `python3 -m unittest discover -s tests -v` passed 191 tests
+(16.260 seconds before a final instruction-only clarification). New audio tests
+cover default off, selection, independent sessions/network choice, config/startup
+locking, malformed writes/offsets, disabled and explicitly mapped permissions,
+model-op rejection, reset/backend retention and distinct QIDs. Actual `6c`
+compiled updated native frontend and executor from sources installed and read
+back through the verified guest mount. Full library-link and device/status
+checks await the freshly selected workspace; mocks and compilation alone are
+not live linking or audio evidence.
+
+The first audio-on launch closed its window. The operator's subsequent `here`
+launch reported `cannot attach #A: no free devices`; the redirected diagnostic
+file itself was empty, so it is not independent evidence of that message.
+The actual QEMU command line had no sound hardware. In the upstream
+[audio driver](https://github.com/9front/9front/blob/front/sys/src/9/port/devaudio.c),
+`audioattach` returns Enodev when no matching controller exists; busy opens have
+a separate error. The [pc64 configuration](https://github.com/9front/9front/blob/front/sys/src/9/pc64/pc64)
+includes audiohda. Binding cannot manufacture a missing controller.
+
+`qemu-system-x86_64 -audiodev help` and `-device help` confirmed local support.
+`-audiodev pa,help` was not a supported help form. `pactl info` identified the
+host PulseAudio compatibility service on PipeWire. A paused, diskless test:
+
+```sh
+qemu-system-x86_64 -machine pc,accel=tcg -m 32 -nodefaults \
+  -display none -serial none -S -monitor stdio \
+  -audiodev pa,id=nueve-audio -device intel-hda \
+  -device hda-output,audiodev=nueve-audio
+```
+
+accepted `info pci` then `quit`, exited zero with no stderr, and showed controller
+8086:2668. This tests host wiring, not guest audio or audible playback. See
+[QEMU invocation documentation](https://www.qemu.org/docs/master/system/invocation.html).
+The development supervisor now accepts `--vm-audio pa` and deliberately uses
+output-only hardware; it rejects changing a running VM or use with `--no-vm`.
+
+The operator authorized a VM restart and ran outer-namespace `fshalt` without
+`-r`, reporting file servers halted. The old optional development export reported
+`window deleted`; no console/keyboard injection was attempted. Identified test
+hosts were stopped; the prior supervisor and VM were already absent when checked.
+After verifying the workspace was unmounted and listeners free, restart used:
+
+```sh
+python3 -m tools.session --vm-audio pa \
+  --disk /home/ulises/VMs/9front/disk.qcow2 --guest-timeout 600
+```
+
+Host inspection confirmed the same disk and the HDA/output-only arguments, with
+no QEMU startup stderr. This is not yet evidence that the guest driver attached.
+Rediscover mounts and workspace identities after restart. Apply this lesson when
+an audio namespace attach fails: distinguish namespace rights, missing virtual
+hardware, native device contention, and actual playback. Never treat one as proof
+of the others. The normal launcher now retains failed startup diagnostics until
+Enter; `here` remains a direct diagnostic path.
+
+After the operator ran `nueve`, fresh mount identity verification succeeded and
+conversation1/5645 reported bounded workspace `c59bcf5f1e6eb0fa4ec463ab7376ba41`,
+rio `/srv/rio.glenda.508`, audio/networking on. Through the shared workspace
+resource, actual guest commands were:
+
+```rc
+cd gerard-audio-link-proof-20261025; 6c proof.c && 6l -o proof proof.6 && ./proof > proof.txt && cat proof.txt
+ls -l /dev/audio /dev/audioctl /dev/audiostat /dev/volume; read -c 300 /dev/audiostat; echo; read -c 250 /dev/volume; echo
+echo denied > /amd64/lib/.gerard-audio-ro-proof-20261025
+```
+
+The test source included u.h/libc.h, printed `Gerard linker proof`, and exited
+successfully. Compilation/link/run succeeded with empty stderr; separate
+GuestFiles readback of proof.txt matched. The library write failed read-only.
+Audio status identified codec0, output pin3 and output amplifier; mixer state
+was readable. Permissions were audio/volume0666, audioctl0222, audiostat0444.
+Do not diagnose audioctl's deliberate write-only mode as missing access. All jobs
+exited; global capacity returned to zero. No samples were played or recorded,
+and no live model inference or new human visual check was used for these proofs.

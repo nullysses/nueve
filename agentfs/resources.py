@@ -246,7 +246,7 @@ class ResourceScope:
 
     def catalog(self):
         return [{"name": name, **resource.describe(),
-                 **({'networking': self.workspace.networking()} if name == 'workspace' and self.workspace else {}),
+                 **({'networking': self.workspace.networking(), 'audio': self.workspace.audio()} if name == 'workspace' and self.workspace else {}),
                  "available": resource.available(self),
                  "control_path": f"/{self.sid}/resources/{name}/ctl", "control_readable": False,
                  "control_writable": True, "status_path": f"/{self.sid}/resources/{name}/status",
@@ -348,6 +348,9 @@ class ResourceTools:
                 f"in the {workspace.broker.config.mode} guest namespace, cwd {workspace.broker.config.cwd}. "
                 f"Executor currently available: {str(workspace.snapshot()['available']).lower()}. "
                 f"Guest networking: {workspace.networking()['selection']} (chosen at workspace startup; tool calls cannot change it). "
+                f"Guest audio: {workspace.audio()['selection']} (chosen at startup or explicitly mapped by host; does not prove working hardware). "
+                "Audio is shared hardware: report actual device/write errors and bytes/status, not that someone heard sound. Do not capture audio merely to verify access. "
+                "Installed architecture link libraries are read-only in the guest namespace. Compile/link Plan 9 code with guest compilers through this workspace, not Debian commands. "
                 "There is no simple-commands-only or per-program allowlist for this workspace. "
                 "Installed programs, including graphical applications, may be run for the user's task within the selected namespace and runtime limits. "
                 "The legacy rio resource's new/cat restrictions apply only to that endpoint, not to workspace execution. "

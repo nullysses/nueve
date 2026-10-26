@@ -58,6 +58,7 @@ async def main():
     p.add_argument("--codex-cli", default=os.getenv("AGENT9_CODEX_CLI", "codex"),
                    help="Codex executable path or command name, without arguments")
     p.add_argument('--guest-workspace', choices=('bounded', 'full'), help='explicit guest execution namespace; disabled unless selected')
+    p.add_argument('--guest-audio-policy', choices=('optional', 'disabled'), default='optional', help='bounded mode: allow Gerard audio startup selection, or forbid it')
     p.add_argument('--guest-network-policy', choices=('optional', 'disabled'), default='optional', help='bounded mode: allow Gerard to choose guest networking at startup, or forbid it')
     p.add_argument('--guest-cwd', help='absolute guest execution working directory; defaults to --guest-path')
     p.add_argument('--guest-device', action='append', default=[], help='/dev/NAME:read or :readwrite, bounded mode only')
@@ -107,7 +108,7 @@ async def main():
             if args.guest_workspace == 'bounded' and cwd != files.guest_path:
                 p.error('initial bounded profile cwd must match the verified --guest-path subtree')
             workspace = WorkspaceBroker(WorkspaceConfig(args.guest_workspace, cwd, tuple(devices),
-                args.guest_seconds, args.guest_output_bytes, args.guest_jobs, services=tuple(services), network_policy=args.guest_network_policy), files=files)
+                args.guest_seconds, args.guest_output_bytes, args.guest_jobs, services=tuple(services), network_policy=args.guest_network_policy, audio_policy=args.guest_audio_policy), files=files)
         if args.resources_rio or args.resource_config:
             resources = ResourceRegistry.configure(args.resources_rio, files, args.resource_config)
         if workspace:

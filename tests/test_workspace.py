@@ -32,6 +32,21 @@ class WorkspaceConfigTests(unittest.TestCase):
                 WorkspaceConfig(**dict({'mode':'bounded','cwd':'/work'},**kwargs))
 
 
+    def test_vm_audio_is_explicit_output_only_and_preserves_disk_network(self):
+        from pathlib import Path
+        from tools.session import vm_command
+        disk=Path('/tmp/test-existing.qcow2')
+        baseline=vm_command(disk)
+        self.assertNotIn('-audiodev',baseline)
+        for audio in ('pa','pipewire','alsa','none'):
+            command=vm_command(disk,audio)
+            self.assertEqual(command[:len(baseline)],baseline)
+            self.assertIn(f'{audio},id=nueve-audio',command)
+            self.assertIn('intel-hda',command)
+            self.assertIn('hda-output,audiodev=nueve-audio',command)
+            self.assertNotIn('hda-duplex',command)
+        with self.assertRaises(ValueError):vm_command(disk,'bad,option')
+
     def test_service_config_framing_and_development_launcher(self):
         from argparse import Namespace
         from tools.session import workspace_arguments
@@ -102,6 +117,35 @@ class WorkspaceChannelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(full.networking()['selection'],'inherited')
         with self.assertRaises(ValueError):full.select_network(False)
         with self.assertRaises(ValueError):WorkspaceConfig('bounded','/work',network_policy='anything')
+
+    async def test_audio_choice_default_and_shared_startup_freeze(self):
+        c=WorkspaceBroker(WorkspaceConfig('bounded','/work')).channel()
+        self.assertEqual(c.audio()['selection'],'off')
+        c.select_audio(True);c.select_network(True)
+        self.assertIn('/dev/audio',c.audio()['paths'])
+        config=c.config_bytes()
+        self.assertIn(b'audio on\n',config);self.assertIn(b'network on\n',config)
+        with self.assertRaises(ValueError):c.select_audio(False)
+        owner=object();c.claim(owner)
+        c.acknowledge(owner,f'v1 {c.identity} ready bounded 123 /srv/rio.glenda.123'.encode())
+        with self.assertRaises(ValueError):await c.control({'op':'audio'},time.monotonic()+1)
+        self.assertFalse(c.broker.active);self.assertIsNone(c.pending)
+        self.assertTrue(c.snapshot()['audio']['locked'])
+
+    async def test_audio_host_mapping_cannot_be_expanded_by_startup_choice(self):
+        mapped=WorkspaceBroker(WorkspaceConfig('bounded','/work',devices=(('/dev/audio','read'),))).channel()
+        self.assertEqual(mapped.audio()['policy'],'configured')
+        self.assertEqual(mapped.audio()['selection'],'mapped')
+        self.assertEqual(mapped.audio()['paths'],['/dev/audio'])
+        with self.assertRaises(ValueError):mapped.select_audio(True)
+        self.assertNotIn(b'audio on',mapped.config_bytes())
+        denied=WorkspaceBroker(WorkspaceConfig('bounded','/work',audio_policy='disabled')).channel()
+        with self.assertRaisesRegex(ValueError,'host configuration'):denied.select_audio(True)
+        denied.select_audio(False)
+        full=WorkspaceBroker(WorkspaceConfig('full','/work')).channel()
+        self.assertEqual(full.audio()['selection'],'inherited')
+        with self.assertRaises(ValueError):full.select_audio(False)
+        with self.assertRaises(ValueError):WorkspaceConfig('bounded','/work',audio_policy='unexpected')
 
     async def test_framing_multiline_utf8_cwd_and_no_host_shell(self):
         broker,c,owner=self.make()
@@ -301,6 +345,32 @@ class WorkspaceWireTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.to_thread(self.executor.clunk,ownerfd)
         for item in (sid,other):await asyncio.to_thread(self.client.put,f'{item}/ctl',b'close')
 
+    async def test_audio_file_selection_isolated_guarded_and_retained(self):
+        broker=WorkspaceBroker(WorkspaceConfig('bounded','/usr/glenda/nueve'))
+        self.agent.workspaces=broker
+        sid=(await asyncio.to_thread(self.client.get,'clone')).decode().strip()
+        other=(await asyncio.to_thread(self.client.get,'clone')).decode().strip()
+        self.assertEqual(await asyncio.to_thread(self.client.get,f'{sid}/audio'),b'optional off\n')
+        await asyncio.to_thread(self.client.put,f'{sid}/audio',b'on')
+        self.assertEqual(await asyncio.to_thread(self.client.get,f'{other}/audio'),b'optional off\n')
+        self.assertEqual(await asyncio.to_thread(self.client.get,f'{sid}/network'),b'optional off\n')
+        fd=await asyncio.to_thread(self.client.open,f'{sid}/audio',1)
+        for data,offset in ((b'on; echo bad',0),(b'off',1)):
+            with self.assertRaises(RuntimeError):await asyncio.to_thread(self.client.write,fd,data,offset)
+        await asyncio.to_thread(self.client.clunk,fd)
+        request=await asyncio.to_thread(self.client.open,f'{sid}/request',17)
+        with self.assertRaises(RuntimeError):await asyncio.to_thread(self.client.put,f'{sid}/audio',b'off')
+        await asyncio.to_thread(self.client.clunk,request)
+        self.assertIn(b'audio on\n',await asyncio.to_thread(self.client.get,f'{sid}/workspace-config'))
+        with self.assertRaises(RuntimeError):await asyncio.to_thread(self.client.put,f'{sid}/audio',b'off')
+        self.agent.reset(self.agent.get(sid))
+        await asyncio.to_thread(self.client.put,f'{sid}/backend',b'codex')
+        caps=json.loads(await asyncio.to_thread(self.client.get,f'{sid}/capabilities'))
+        self.assertTrue(caps['workspace']['audio']['enabled'])
+        self.assertEqual(caps['workspace']['audio']['selection'],'on')
+        self.assertFalse(broker.active)
+        for item in (sid,other):await asyncio.to_thread(self.client.put,f'{item}/ctl',b'close')
+
     async def test_disabled_workspace_has_explicit_empty_configuration(self):
         self.agent.workspaces=None
         sid=(await asyncio.to_thread(self.client.get,'clone')).decode().strip()
@@ -310,7 +380,7 @@ class WorkspaceWireTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_executor_lease_and_qids_remain_distinct(self):
         connection=Connection(self.agent,None,None)
-        paths=[(self.sid,n) for n in ('request','response','windows','workspace','workspace-config','network')]
+        paths=[(self.sid,n) for n in ('request','response','windows','workspace','workspace-config','network','audio')]
         qids=[Reader(connection.qid(p)).unpack('BIQ')[2] for p in paths]
         self.assertEqual(len(qids),len(set(qids)))
         with self.assertRaises(RuntimeError):

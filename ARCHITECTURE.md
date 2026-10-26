@@ -66,6 +66,34 @@ anything itself. Both backends receive the same guidance. Ollama's per-session
 shell metadata follows executor readiness; `host_shell` remains false. These
 presentation corrections add no runtime permissions or command-specific tools.
 
+### Linking and audio access
+
+Bounded setup projects installed `/amd64/lib` and `/386/lib` through read-only
+srvfs providers, in addition to existing headers/bin/library data. This fixes
+compilation succeeding while the guest linker could not open libc.a. These
+providers share the existing lifecycle/cleanup and never grant writable system
+libraries or a Debian compiler execution path. The maximum provider set remains
+within the existing 24-fd native bound, including eight custom services and both
+network projections. Architecture trees absent from the guest are skipped.
+
+Audio follows the same human-at-startup choice as networking: default off, a
+per-conversation `audio` node, optional/disabled host policy, exact single on/off
+writes and the shared config freeze before native startup. Reset/switch retain
+it. Existing explicit per-device audio mappings use configured/mapped mode;
+startup cannot widen a host read-only mapping. Full guest mode inherits audio.
+The generic startup prompt helper handles both choices; `/audio` is informational.
+Model resource tools have no enable-audio operation. Capabilities report selected
+permissions separately from actual hardware availability.
+
+When requested, trusted native bootstrap selects a complete configured `/dev`
+audio source or privately attaches `#A` when `/dev/audio` is absent, then verifies
+audio/audioctl/audiostat/volume before rio starts. Setup projects only those named
+files: audiostat through the read-only device provider, others through the
+readwrite device provider. It never enables raw #A reopening inside bounded
+commands or exposes unrelated device files. Source failure is reported instead
+of claiming audio works. The guest identity's shared audio/mixer and possible
+capture rights are explicit; QEMU hardware/backend configuration is separate.
+
 ### Networking selected in Gerard
 
 The native console prompts for on/off **before** starting a bounded workspace,

@@ -63,9 +63,11 @@ The `console` compatibility argument omits the graphical response viewer.
 The native executable itself occupies its invoking window in workspace mode,
 so it can also be launched through ordinary `window` conventions.
 The installed compiler, `rio`, `ramfs`, `srvfs`, `exportfs` and rc are required.
-Build from the outer namespace, which contains link libraries; a bounded shell
-may have headers without `/amd64/lib`. Startup fails rather than silently using
-the wrong desktop.
+Launch Gerard's bootstrap from the outer namespace so it can construct the
+selected environment. Once running, bounded commands can compile and link using
+read-only `/amd64/lib` and `/386/lib` when installed. System libraries remain
+unwritable; build outputs belong in the guest workspace or private scratch.
+Startup fails rather than silently using the wrong desktop.
 
 Quit chat with `/quit`; its human rio stays usable. Close that desktop through
 ordinary outer-rio controls when finished. In `here` mode the original shell
@@ -103,6 +105,45 @@ credentials/authority do not change. Guest command downloads are not automatical
 recorded as verified sources by the host web-attribution subsystem; report their
 actual provenance. Networking-off applies to guest programs, independently of
 whether Debian web tools are enabled for a backend.
+
+Gerard also asks for **audio I/O and mixer** at workspace startup, default off.
+Choose on to expose `/dev/audio`, `/dev/audioctl`, `/dev/audiostat` (read-only),
+and `/dev/volume` to guest commands and the human shell. `/audio` shows the
+selection; reset and backend switches retain it. This uses the launching guest's
+configured audio source, or a private native `#A` attachment if `/dev/audio` is
+absent. Startup checks all four files and fails clearly if audio is unavailable.
+It does not create a QEMU sound card or prove audible playback. Guest audio is
+shared hardware; permission to use it is not proof a device is free or working.
+The setting grants audio I/O and mixer control, including capture where supported.
+
+For a newly launched QEMU, the development supervisor can provide output-only
+Intel HDA hardware using the host PulseAudio service (also supported by
+PipeWire's PulseAudio compatibility service):
+
+```sh
+python3 -m tools.session --vm-audio pa --disk /path/to/disk.qcow2
+```
+
+`--vm-audio` without a value selects `pa`; explicit alternatives are `pipewire`,
+`alsa`, and `none` (silent emulation). Omit it to preserve the existing VM
+hardware configuration. This option refuses a running matching VM and cannot be
+combined with `--no-vm`: halt guest fileservers with `fshalt` before stopping and
+relaunching that VM. It adds `intel-hda` plus `hda-output`, with no microphone
+device. The host audio backend must be available. Selecting audio in Gerard
+only grants namespace access; it cannot add missing hardware. Failed normal
+client startup leaves its error window open until Enter.
+
+Use `--guest-audio-policy disabled` on the host to disable the startup group.
+Existing explicit `--guest-device` audio mappings retain their read/readwrite
+permissions and show **mapped** instead of offering a broader audio choice.
+Full-guest mode reports inherited access. Models cannot change the selection or
+invent access beyond the chosen namespace. Use guest execution for device I/O;
+regular GuestFiles document editing is not an audio/control interface.
+
+The standard device name is `/dev/audio`; `aud` is not that device pathname.
+This guest's installed audio programs live under `/bin/audio/` (for example
+`audio/pcmconv` and `audio/wavdec`). Inspect actual installed programs with
+`whatis`/directory reads rather than inferring availability from a similar name.
 
 Both Qwen and Codex discover the same `workspace` resource. Try:
 
@@ -154,7 +195,8 @@ allowed `cwd` override); files and rio persist, child `cd`/environment/binds do 
 ### What the namespace actually enforces
 
 Bounded mode builds a new namespace from cropped native 9P exports. Program,
-rc, library and manual/include trees are read-only. Persistent guest writes are
+rc, library and manual/include trees are read-only, including installed amd64/386
+link-library directories. Persistent guest writes are
 limited to `/usr/glenda/nueve` (standalone: the verified `--guest-path`, also the
 initial cwd). Private RAMfs root/tmp are mutable scratch. Native driver masking
 prevents reopening `#/`, `#s`, `#p`, `#c` or raw mouse/keyboard devices. Inherited

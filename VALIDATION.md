@@ -1234,3 +1234,45 @@ Networking follow-up: after the prior committed networking option, the user had
 reported “its working.” That is user-confirmed live operation, separately from
 this record's metadata (`networking on`); no independent DNS/TLS packet check is
 claimed by that earlier confirmation.
+
+# 2026-10-25: bounded linker libraries and optional startup audio
+
+`python3 -m unittest discover -s tests -v` passed **192 tests in 16.472s**
+with local networking/FUSE access. `git diff --check` passed. The initial
+sandboxed run encountered local-network errors and was interrupted; it is not
+counted as a passing run. New tests cover startup audio selection/default off,
+configuration locking, backend/reset retention, independent conversations,
+disabled/explicitly mapped permissions, malformed 9P writes, model-operation
+rejection, QID separation, and output-only VM audio argument construction.
+
+Before restart, actual guest `6c` compiled the changed frontend and workspace
+executor from sources installed/read back through the verified mount. Independent
+guest commands confirmed missing architecture libraries and audio device files
+in the earlier bounded workspace. Post-restart compile/link/readback evidence
+is recorded below.
+
+The operator's first audio-on launch failed with `cannot attach #A: no free
+devices`; host inspection found no emulated sound hardware. A paused diskless
+QEMU test accepted the PulseAudio backend and Intel HDA output codec, showed
+the controller in PCI state, and exited zero without stderr. The operator then
+reported outer-shell `fshalt` complete and authorized restart. QEMU was relaunched
+on the same disk using `tools.session --vm-audio pa`; its actual arguments and
+empty startup stderr were independently checked. After the operator reported
+`nueve` running, fresh mount identity verification succeeded. Conversation1 on
+5645 selected Codex, networking on and audio on; its bounded workspace was
+`c59bcf5f1e6eb0fa4ec463ab7376ba41`, actual rio `/srv/rio.glenda.508`.
+
+Live guest execution compiled `proof.c` with `6c`, linked it with `6l`, and ran
+it, returning `Gerard linker proof` with empty stderr and successful exit.
+Independent pinned-mount readback of
+`gerard-audio-link-proof-20261025/proof.txt` matched. An attempted create under
+`/amd64/lib` failed with `File system read only`. All four audio nodes existed:
+audio/volume read-write, audioctl write-only, audiostat read-only. Bounded status
+reads showed codec0/output pin3 and mixer values; no truncation or stderr.
+All three jobs exited and global reserved capacity returned to zero. These are
+direct guest execution checks, not live model inference or auditory evidence.
+After these checks the user reported **“wow! im hearing music!”** This is
+human-confirmed audible playback in the restarted setup, distinct from the
+automated tests and independent device/status checks. The agent did not initiate
+playback or recording, identify the playing program, or perform new live model
+inference. See LESSONS.md for exact commands and primary source references.

@@ -108,6 +108,21 @@ class Agent:
             raise ValueError('guest workspace execution is not configured')
         s.workspace.select_network(value == 'on')
 
+    def audio_state(self, s):
+        if s.workspace is None:
+            return 'unavailable off\n'
+        audio = s.workspace.audio()
+        return f"{audio['policy']} {audio['selection']}\n"
+
+    def select_audio(self, s, value):
+        if value not in ('on', 'off'):
+            raise ValueError('audio selection must be on or off')
+        if s.state == 'running' or s.writer is not None or s.history or s.request:
+            raise ValueError('choose audio before starting the workspace or conversation')
+        if s.workspace is None:
+            raise ValueError('guest workspace execution is not configured')
+        s.workspace.select_audio(value == 'on')
+
     def reset(self, s):
         if s.state == "running" or s.writer is not None:
             raise ValueError("request busy")

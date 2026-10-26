@@ -98,6 +98,12 @@ before changing transport, backend, startup, or guest integration. Read
 - General guest rc execution is authorized only through the host-selected
   workspace resource. This supersedes the old blanket ban on guest execution;
   keep the legacy window protocol fixed and development input helpers separate.
+- Bounded builds use installed amd64/386 link libraries through read-only
+  projections. Compile/link Plan 9 code through guest execution, not Debian tools.
+- Audio is a separate startup choice, default off. Preserve explicit host device
+  permissions; do not widen read-only audio mappings through the startup group.
+  Selected access and status files do not prove audible playback or working VM
+  hardware. Never record or play samples merely to inspect device availability.
 - Guest networking is chosen by the human at workspace startup; default off.
   Preserve the frozen per-conversation choice through reset/backend switching.
   Model resource calls cannot enable it. Network-on exposes guest networking,

@@ -21,8 +21,11 @@ class WorkspaceConfig:
     max_jobs: int = 4
     services: tuple = ()
     network_policy: str = 'optional'
+    audio_policy: str = 'optional'
 
     def __post_init__(self):
+        if self.audio_policy not in ('optional', 'disabled'):
+            raise ValueError('guest audio policy must be optional or disabled')
         if self.network_policy not in ('optional', 'disabled'):
             raise ValueError('guest network policy must be optional or disabled')
         if self.mode not in ('bounded', 'full') or not self.valid_path(self.cwd):
@@ -63,6 +66,8 @@ class WorkspaceConfig:
         return {'profile': self.mode, 'cwd': self.cwd, 'execution_host': '9front guest',
                 'shell': 'rc',
                 'network_policy': 'inherited' if self.mode == 'full' else self.network_policy,
+                'audio_policy': 'inherited' if self.mode == 'full' else self.audio_policy,
+                'read_only_link_libraries': ['/amd64/lib (when installed)', '/386/lib (when installed)'],
                 'command_policy': 'general rc commands and installed programs within the selected namespace; no per-program allowlist',
                 'filesystem': {'persistent_writes': self.cwd if self.mode == 'bounded' else 'chosen guest identity permissions',
                                'scratch': 'private mutable RAMfs root and /tmp' if self.mode == 'bounded' else 'inherited guest namespace'},
@@ -99,6 +104,7 @@ class WorkspaceChannel:
         self.ready = None
         self.pending = None
         self.network_enabled = False
+        self.audio_enabled = False
         self.config_frozen = False
         self.changed = asyncio.Event()
         self.jobs = {}
@@ -111,7 +117,8 @@ class WorkspaceChannel:
         return (f'v2 {self.identity} {c.mode} {c.cwd} {c.seconds} {c.output_bytes} {c.max_jobs}\n' +
                 ''.join(f'{access} {path}\n' for path, access in c.devices) +
                 ''.join(f'service {access} {source} {dest}\n' for source, dest, access in c.services) +
-                ('network on\n' if self.network_enabled else '')).encode()
+                ('network on\n' if self.network_enabled else '') +
+                ('audio on\n' if self.audio_enabled else '')).encode()
 
     def networking(self):
         policy = 'inherited' if self.broker.config.mode == 'full' else self.broker.config.network_policy
@@ -132,6 +139,33 @@ class WorkspaceChannel:
         if enabled and self.broker.config.network_policy == 'disabled':
             raise ValueError('guest networking is disabled by host configuration')
         self.network_enabled = enabled
+
+    def audio(self):
+        paths = ('/dev/audio', '/dev/audioctl', '/dev/audiostat', '/dev/volume')
+        explicit = [p for p, _ in self.broker.config.devices if p in paths]
+        policy = ('inherited' if self.broker.config.mode == 'full' else
+                  'configured' if explicit else self.broker.config.audio_policy)
+        enabled = policy in ('inherited', 'configured') or self.audio_enabled
+        selection = ('inherited' if policy == 'inherited' else 'mapped' if explicit else
+                     'on' if self.audio_enabled else 'off')
+        return {'policy': policy, 'enabled': enabled, 'selection': selection,
+                'locked': bool(self.config_frozen or self.owner or self.ready or self.lost or self.closed),
+                'paths': explicit if policy == 'configured' else list(paths) if enabled else [],
+                'scope': 'shared guest audio I/O and mixer controls when available; explicit device mappings retain their own permissions',
+                'availability': 'selection grants access, not proof of a working sound card or audible playback',
+                'change': 'choose before opening a new workspace; existing workspaces are unchanged'}
+
+    def select_audio(self, enabled):
+        if type(enabled) is not bool:
+            raise ValueError('audio selection requires on or off')
+        if self.config_frozen or self.owner or self.ready or self.lost or self.closed or self.jobs or self.pending:
+            raise ValueError('audio is a startup choice; open a new workspace to change it')
+        policy = self.audio()['policy']
+        if policy in ('inherited', 'configured'):
+            raise ValueError('audio permissions are inherited or explicitly mapped by the host; startup choice cannot expand them')
+        if enabled and policy == 'disabled':
+            raise ValueError('guest audio is disabled by host configuration')
+        self.audio_enabled = enabled
 
     def claim(self, owner):
         if self.closed or self.lost or self.owner is not None:
@@ -180,7 +214,7 @@ class WorkspaceChannel:
                 if k in latest:
                     latest[k] = latest[k][:768]
         return {'workspace_id': self.identity, 'available': bool(self.ready and self.owner and not self.lost and not self.closed),
-                'environment': self.broker.config.describe(), 'rio': self.ready, 'networking': self.networking(),
+                'environment': self.broker.config.describe(), 'rio': self.ready, 'networking': self.networking(), 'audio': self.audio(),
                 'jobs': summaries, 'latest_job': latest,
                 'reserved_jobs': sum((self.identity, j) in self.broker.active for j in self.jobs),
                 'global_reserved_jobs': len(self.broker.active)}

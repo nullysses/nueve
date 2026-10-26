@@ -14,7 +14,7 @@ if(! ~ $status '')
 ramfs -S $prefix.root -m $root
 if(! ~ $status '')
 	exit ramfs
-mkdir -p $root/bin $root/rc $root/lib $root/sys $root/sys/man $root/sys/include $root/sys/lib $root/amd64/include $root/386/include $root/mnt/wsys $root/mnt/devread $root/mnt/devwrite $root/mnt/bootstrap $root/n $root/dev $root/env $root/fd $root/srv $root/tmp $root^$gerard_cwd
+mkdir -p $root/bin $root/rc $root/lib $root/sys $root/sys/man $root/sys/include $root/sys/lib $root/amd64/include $root/386/include $root/amd64/lib $root/386/lib $root/mnt/wsys $root/mnt/devread $root/mnt/devwrite $root/mnt/bootstrap $root/n $root/dev $root/env $root/fd $root/srv $root/tmp $root^$gerard_cwd
 if(! ~ $status '')
 	exit directories
 echo / /srv/$prefix.root > $base/mounts
@@ -34,6 +34,8 @@ readonly include /sys/include /sys/include
 readonly syslib /sys/lib /sys/lib
 readonly amd64 /amd64/include /amd64/include
 readonly 386 /386/include /386/include
+readonly amd64lib /amd64/lib /amd64/lib
+readonly 386lib /386/lib /386/lib
 srvfs $prefix.work $gerard_cwd
 if(! ~ $status '')
 	exit workspace-export
@@ -62,6 +64,18 @@ for(entry in `{cat $base/devices}){
 		device $parts(1) $parts(2)
 	if not
 		exit device-format
+}
+# Human-selected audio group. The trusted bootstrap pins a complete source
+# before rio starts, preferring configured /dev over a private #A attach.
+if(~ $gerard_audio on){
+	for(name in audio audioctl audiostat volume){
+		if(! test -e $gerard_audio_source/$name)
+			exit audio-unavailable
+		if(~ $name audiostat)
+			device read $gerard_audio_source/$name
+		if not
+			device write $gerard_audio_source/$name
+	}
 }
 srvfs -R $prefix.devread $base/devread
 if(! ~ $status '')

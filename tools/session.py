@@ -52,12 +52,18 @@ def vm_running(disk):
                for _, argv, _ in processes())
 
 
-def vm_command(disk):
-    return ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-m", "1024",
+def vm_command(disk, audio=None):
+    if audio not in (None, "pa", "pipewire", "alsa", "none"):
+        raise ValueError("unsupported VM audio backend")
+    command = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-m", "1024",
             "-device", "virtio-scsi-pci,id=scsi", "-drive",
             f"if=none,id=vd0,file={disk},format=qcow2", "-device", "scsi-hd,drive=vd0",
             "-boot", "order=c", "-vga", "std", "-rtc", "base=localtime", "-nic",
             "user,model=virtio,hostfwd=tcp:127.0.0.1:1564-:564"]
+    if audio:
+        command += ["-audiodev", f"{audio},id=nueve-audio", "-device", "intel-hda",
+                    "-device", "hda-output,audiodev=nueve-audio"]
+    return command
 
 
 def ollama_ready():
@@ -170,13 +176,15 @@ def workspace_arguments(args):
     try:
         WorkspaceConfig(args.guest_workspace, '/usr/glenda/nueve', devices,
                         args.guest_seconds, args.guest_output_bytes, args.guest_jobs, services,
-                        network_policy=getattr(args, 'guest_network_policy', 'optional'))
+                        network_policy=getattr(args, 'guest_network_policy', 'optional'),
+                        audio_policy=getattr(args, 'guest_audio_policy', 'optional'))
     except (ValueError, TypeError) as exc:
         raise ValueError(f'invalid guest workspace configuration: {exc}') from None
     result = ['--guest-workspace', args.guest_workspace, '--guest-cwd', '/usr/glenda/nueve',
               '--guest-seconds', str(args.guest_seconds), '--guest-output-bytes', str(args.guest_output_bytes),
               '--guest-jobs', str(args.guest_jobs),
-              '--guest-network-policy', getattr(args, 'guest_network_policy', 'optional')]
+              '--guest-network-policy', getattr(args, 'guest_network_policy', 'optional'),
+              '--guest-audio-policy', getattr(args, 'guest_audio_policy', 'optional')]
     for value in args.guest_device:
         result += ['--guest-device', value]
     for value in args.guest_service:
@@ -185,6 +193,10 @@ def workspace_arguments(args):
 
 
 def run(args):
+    if args.vm_audio and args.no_vm:
+        raise ValueError('--vm-audio configures a newly launched VM; omit it with --no-vm')
+    if args.vm_audio and vm_running(args.disk):
+        raise RuntimeError('VM already running: audio hardware requires a clean guest shutdown and VM restart; no running VM was changed')
     workspace_args = workspace_arguments(args)
     for executable in ("ollama", "codex", "bwrap"):
         if not shutil.which(executable):
@@ -217,7 +229,7 @@ def run(args):
                 raise RuntimeError(f"Existing VM disk not found: {args.disk}")
             if reachable(1564):
                 raise RuntimeError("Port 1564 is occupied; refusing to launch another VM")
-            session.start("qemu", vm_command(args.disk))
+            session.start("qemu", vm_command(args.disk, args.vm_audio))
         print("Host services ready. In rio run your saved launcher: nueve", flush=True)
         print("First boot only, enter these lines in rio:", flush=True)
         print("  ip/ipconfig\n  ndb/cs\n  srv -n tcp!10.0.2.2!5643 nueve-bootstrap /n/nueve-setup\n"
@@ -251,6 +263,8 @@ def run(args):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--no-vm", action="store_true", help="use an already running VM")
+    p.add_argument('--vm-audio', nargs='?', const='pa', choices=('pa','pipewire','alsa','none'),
+                   help='add output-only HDA sound on a new VM launch (default backend: pa)')
     p.add_argument("--disk", type=Path, default=Path.home() / "VMs/9front/disk.qcow2")
     p.add_argument("--ollama-model", help="exact installed model; otherwise discover Qwen")
     p.add_argument("--guest-timeout", type=float, default=300)
@@ -258,6 +272,7 @@ def main():
     p.add_argument('--budget-preset', choices=('standard', 'development'), default='development')
     p.add_argument('--guest-workspace', choices=('bounded', 'full', 'none'), default='bounded',
                    help='selected guest environment; none retains the original desktop client')
+    p.add_argument('--guest-audio-policy', choices=('optional', 'disabled'), default='optional')
     p.add_argument('--guest-network-policy', choices=('optional', 'disabled'), default='optional')
     p.add_argument('--guest-device', action='append', default=[], help='/dev/NAME:read|readwrite (bounded)')
     p.add_argument('--guest-service', action='append', default=[], help='/srv/NAME:/n/NAME:read|readwrite (bounded)')

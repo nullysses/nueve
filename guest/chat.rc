@@ -51,9 +51,23 @@ case *
 $cc windows.c && $cc workspace.c && $ld -o workspace workspace.$obj windows.$obj && $cc gerard.c && $cc workspace-client.c && $cc surface.c && $cc viewer.c && $cc markdown.c && $cc viewstate.c && $ld -o gerard gerard.$obj windows.$obj surface.$obj workspace-client.$obj viewer.$obj markdown.$obj viewstate.$obj
 if(! ~ $status '')
 	exit $status
+# Keep failed startup diagnostics visible instead of losing the native window.
+cat > $work/launch.rc <<'GERARDSTART'
+#!/bin/rc
+./gerard
+result=$status
+if(! ~ $result ''){
+	echo 'Gerard startup failed:' $result
+	echo 'Press Enter to close this window.'
+	read
+}
+exit $result
+GERARDSTART
+if(! ~ $status '')
+	exit $status
 if(~ $#* 2 && ~ $2 console)
 	./gerard -c
 if not if(~ $#* 2 && ~ $2 here)
 	./gerard
 if not
-	window -m -dx 1000 -dy 720 ./gerard
+	window -m -dx 1000 -dy 720 rc $work/launch.rc
