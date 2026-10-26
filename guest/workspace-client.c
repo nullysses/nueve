@@ -66,7 +66,7 @@ startworkspace(void)
  * chat child moves into a native inner window, retaining the same conversation.
  * A separate process keeps the caller's shell from drawing over the desktop. */
 int
-enterworkspace(void)
+enterworkspace(int graphical)
 {
  char state[128], *fields[8], spec[160], *wsys;
  int fd,n,width,height,rects[8],p[2],pid;
@@ -85,15 +85,16 @@ enterworkspace(void)
  pid=rfork(RFPROC|RFFDG|RFNAMEG|RFENVG|RFNOTEG);
  if(pid==0){
   close(p[0]);
-  snprint(spec,sizeof spec,"-pid %d -scroll -r %d %d %d %d",getpid(),rects[0],rects[1],rects[2],rects[3]);
+  snprint(spec,sizeof spec,"-pid %d -scroll -r %d %d %d %d",getpid(),rects[0],graphical?rects[5]:rects[1],rects[2],rects[3]);
   if(newwindow(spec)<0){write(p[1],"0",1);exits("input window");}
   close(0);close(1);close(2);
   if(open("/dev/cons",OREAD)!=0 || open("/dev/cons",OWRITE)!=1 || open("/dev/cons",OWRITE)!=2){
    write(p[1],"0",1);exits("input console");
   }
   fd=open("/dev/label",OWRITE);
-  if(fd<0 || fprint(fd,"Gerard — input")<0){write(p[1],"0",1);exits("input label");}
+  if(fd<0 || fprint(fd,graphical?"Gerard — chat":"Gerard — input")<0){write(p[1],"0",1);exits("input label");}
   close(fd);
+  if(graphical)putenv("GERARD_CHAT_HERE","1");
   snprint(spec,sizeof spec,"-r %d %d %d %d",rects[4],rects[5],rects[6],rects[7]);
   if(putenv("GERARD_RESPONSE_SPEC",spec)<0){write(p[1],"0",1);exits("response placement");}
   if(write(p[1],"1",1)!=1)exits("input readiness");

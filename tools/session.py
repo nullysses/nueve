@@ -2,6 +2,7 @@
 import argparse
 import fcntl
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -177,14 +178,16 @@ def workspace_arguments(args):
         WorkspaceConfig(args.guest_workspace, '/usr/glenda/nueve', devices,
                         args.guest_seconds, args.guest_output_bytes, args.guest_jobs, services,
                         network_policy=getattr(args, 'guest_network_policy', 'optional'),
-                        audio_policy=getattr(args, 'guest_audio_policy', 'optional'))
+                        audio_policy=getattr(args, 'guest_audio_policy', 'optional'),
+                        plumbing_policy=getattr(args, 'guest_plumbing_policy', 'optional'))
     except (ValueError, TypeError) as exc:
         raise ValueError(f'invalid guest workspace configuration: {exc}') from None
     result = ['--guest-workspace', args.guest_workspace, '--guest-cwd', '/usr/glenda/nueve',
               '--guest-seconds', str(args.guest_seconds), '--guest-output-bytes', str(args.guest_output_bytes),
               '--guest-jobs', str(args.guest_jobs),
               '--guest-network-policy', getattr(args, 'guest_network_policy', 'optional'),
-              '--guest-audio-policy', getattr(args, 'guest_audio_policy', 'optional')]
+              '--guest-audio-policy', getattr(args, 'guest_audio_policy', 'optional'),
+              '--guest-plumbing-policy', getattr(args, 'guest_plumbing_policy', 'optional')]
     for value in args.guest_device:
         result += ['--guest-device', value]
     for value in args.guest_service:
@@ -230,7 +233,7 @@ def run(args):
             if reachable(1564):
                 raise RuntimeError("Port 1564 is occupied; refusing to launch another VM")
             session.start("qemu", vm_command(args.disk, args.vm_audio))
-        print("Host services ready. In rio run your saved launcher: nueve", flush=True)
+        print("Host services ready. In rio run your saved launcher: gerard", flush=True)
         print("First boot only, enter these lines in rio:", flush=True)
         print("  ip/ipconfig\n  ndb/cs\n  srv -n tcp!10.0.2.2!5643 nueve-bootstrap /n/nueve-setup\n"
               "  rc /n/nueve-setup/start.rc", flush=True)
@@ -243,18 +246,19 @@ def run(args):
             files.close()
         command = [sys.executable, "-m", "agentfs", "--backend", "codex", "--enable-backend", "ollama",
                    "--port", "5645", "--guest-root", str(session.mount), "--guest-path", "/usr/glenda/nueve",
-                   "--web-fetch", "--resources-rio", '--policy', args.policy, '--budget-preset', args.budget_preset]
+                   "--web-fetch", "--resources-rio", '--policy', args.policy, '--budget-preset', args.budget_preset, '--timeout', str(args.timeout),
+                   '--model-io-timeout', str(args.model_io_timeout)]
         command += workspace_args
         if args.ollama_model:
             command += ["--ollama-model", args.ollama_model]
         session.start("agent", command)
         session.wait(lambda: set(read_agent(5645, "backends").split()) == {b"codex", b"ollama"},
                      15, "combined Codex/Qwen server")
-        print(f"Ready: Codex + Qwen on 5645; workspace /usr/glenda/nueve; policy={args.policy}, budgets={args.budget_preset}, guest-workspace={args.guest_workspace}. Ctrl-C stops host services; QEMU stays running.", flush=True)
+        print(f"Ready: Codex + Qwen on 5645; workspace /usr/glenda/nueve; policy={args.policy}, budgets={args.budget_preset}, guest-workspace={args.guest_workspace}, task-deadline={args.timeout or 'none'}. Ctrl-C stops host services; QEMU stays running.", flush=True)
         while True:
             session.check()
             if not os.path.ismount(session.mount):
-                raise RuntimeError("Guest mount disappeared; restart the session and run nueve again")
+                raise RuntimeError("Guest mount disappeared; restart the session and run gerard again")
             time.sleep(1)
     finally:
         session.stop()
@@ -267,11 +271,14 @@ def main():
                    help='add output-only HDA sound on a new VM launch (default backend: pa)')
     p.add_argument("--disk", type=Path, default=Path.home() / "VMs/9front/disk.qcow2")
     p.add_argument("--ollama-model", help="exact installed model; otherwise discover Qwen")
-    p.add_argument("--guest-timeout", type=float, default=300)
+    p.add_argument("--guest-timeout", type=float, default=1800)
+    p.add_argument("--timeout", type=float, default=0, help="overall task deadline; 0 (default) waits until completion/cancel")
+    p.add_argument("--model-io-timeout", type=float, default=600, help="finite Ollama socket I/O wait")
     p.add_argument('--policy', choices=('strict', 'experimental'), default='experimental')
     p.add_argument('--budget-preset', choices=('standard', 'development'), default='development')
     p.add_argument('--guest-workspace', choices=('bounded', 'full', 'none'), default='bounded',
                    help='selected guest environment; none retains the original desktop client')
+    p.add_argument('--guest-plumbing-policy', choices=('optional', 'disabled'), default='optional')
     p.add_argument('--guest-audio-policy', choices=('optional', 'disabled'), default='optional')
     p.add_argument('--guest-network-policy', choices=('optional', 'disabled'), default='optional')
     p.add_argument('--guest-device', action='append', default=[], help='/dev/NAME:read|readwrite (bounded)')
@@ -282,6 +289,10 @@ def main():
     args = p.parse_args()
     if not 1 <= args.guest_timeout <= 3600:
         p.error("guest timeout must be from 1 to 3600 seconds")
+    if not math.isfinite(args.timeout) or args.timeout < 0:
+        p.error("timeout must be finite and nonnegative")
+    if not math.isfinite(args.model_io_timeout) or args.model_io_timeout <= 0:
+        p.error("model I/O timeout must be finite and positive")
     args.disk = args.disk.expanduser().resolve()
     RUNTIME.mkdir(exist_ok=True)
     with open(RUNTIME / "session.lock", "a") as lock:

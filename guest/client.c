@@ -132,7 +132,7 @@ main(int argc, char **argv)
 {
 	Biobuf input;
 	char *line, buf[4096], error[ERRMAX];
-	int console, workspace;
+	int console, workspace, gui, settings;
 	int fd, n, length, off, wrote;
 
 	if(rfork(RFENVG)<0)
@@ -157,11 +157,13 @@ main(int argc, char **argv)
 	print("/backends lists names; /backend shows capabilities; /backend NAME selects; /network shows networking; /audio shows audio\n");
 	showbackend();
 	Binit(&input,0,OREAD);
-	if(choosestartup(&input,"network","networking")<0 || choosestartup(&input,"audio","audio I/O and mixer")<0){
-		fprint(2,"Gerard workspace selection: %r\n");
-		alarm(5000);
-		control("close");exits("workspace selection failed");
-	}
+	alarm(0);
+ settings=console?-1:gerardsettings(root,id,1);
+ if(settings==0){alarm(5000);control("close");exits(nil);}
+ if(settings<0 && (choosestartup(&input,"network","networking")<0 || choosestartup(&input,"audio","audio I/O and mixer")<0 || choosestartup(&input,"plumbing","shared plumbing")<0)){
+  fprint(2,"Gerard workspace selection: %r\n");alarm(5000);control("close");exits("workspace selection failed");
+ }
+ alarm(15000);
 	workspace=startworkspace();
 	if(workspace<0){
 		control("close");
@@ -169,29 +171,38 @@ main(int argc, char **argv)
 	}
 	if(workspace>0){
 		Bterm(&input); /* discard the old console before moving into inner rio */
-		if(enterworkspace()<0){
+		if(enterworkspace(!console)<0){
 			rerrstr(error,sizeof error);
 			alarm(5000);control("close");stopworkspace();
 			sysfatal("Gerard input startup: %s",error);
 		}
 		Binit(&input,0,OREAD);
 		print("Gerard input — conversation %s\n",id);
-		print("/reset /backends /backend [NAME] /network /audio /quit\n");
+		print("/reset /backends /backend [NAME] /network /audio /plumbing /settings /quit\n");
 		showbackend();
 		print("Guest networking: ");showfile("network",0);
 		print("Guest audio: ");showfile("audio",0);
 	}
 	startwindows();
+	gui=-1;
 	if(!console)
-		surfacestartup(root, id);
+		gui=surfacestartup(root, id);
+	if(gui>=0){
+  Bterm(&input);Binit(&input,gui,OREAD);
+  surfacequestion(nil);
+  print("Gerard conversation %s\n",id);showbackend();
+  print("/reset /backends /backend [NAME] /network /audio /plumbing /settings /quit\n");
+  surfacefinish();
+ }
 	if(workspace>0){
 		fd=open("/dev/wctl",OWRITE);
 		if(fd>=0){write(fd,"current",7);close(fd);}
 	}
 	alarm(0);
 	for(;;){
-		print("you> ");
-		line = Brdstr(&input, '\n', 1);
+		surfacefinish();
+		if(gui<0)print("you> ");
+		line = gui>=0 ? surfaceinput(gui) : Brdstr(&input, '\n', 1);
 		if(line == nil)
 			break;
 		if(strcmp(line, "/quit") == 0){
@@ -202,7 +213,18 @@ main(int argc, char **argv)
 			free(line);
 			continue;
 		}
-		alarm(150000);
+		if(gui>=0)surfacequestion(line);
+		alarm(15000);
+		if(strcmp(line,"/settings")==0){
+   alarm(0);gerardsettings(root,id,0);
+   print("Settings closed. Startup permissions require a new workspace.\n");
+   free(line);continue;
+  }
+  if(strcmp(line,"/plumbing")==0){
+   if(showfile("plumbing",0)<0)fprint(2,"Gerard plumbing: %r\n");
+   print("Shared plumbing is selected when opening a new workspace.\n");
+   alarm(0);free(line);continue;
+  }
 		if(strcmp(line, "/backends") == 0){
 			if(showfile("backends", 1) < 0)
 				fprint(2, "Gerard backends: %r\n");
@@ -236,6 +258,7 @@ main(int argc, char **argv)
 		if(strcmp(line, "/reset") == 0){
 			if(control("reset") < 0)
 				fprint(2, "Gerard: %r\n");
+			else print("Conversation reset; selected backend retained.\n");
 			alarm(0);
 			free(line);
 			continue;
@@ -267,6 +290,7 @@ main(int argc, char **argv)
 			continue;
 		}
 		surfacebegin();
+		alarm(0); /* response is a task wait, not a fixed-duration I/O operation */
 		fd = agentopen("response", OREAD);
 		if(fd < 0){
 			rerrstr(error, sizeof error);

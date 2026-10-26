@@ -51,3 +51,47 @@ viewabandon(ViewState *v)
 {
  v->pending=0;
 }
+
+int
+viewinsert(char *text, int capacity, int *cursor, const char *bytes)
+{
+ int size,n;
+ size=strlen(text);n=strlen(bytes);
+ if(*cursor<0 || *cursor>size || size+n>=capacity)return -1;
+ memmove(text+*cursor+n,text+*cursor,size-*cursor+1);
+ memcpy(text+*cursor,bytes,n);*cursor+=n;return 0;
+}
+void
+viewedit(char *text, int *cursor, int operation)
+{
+ int start,end,n;
+ n=strlen(text);start=end=*cursor;
+ if(start<0 || start>n)return;
+ if(operation<0 && start>0){
+  start--;while(start>0 && ((unsigned char)text[start]&0xc0)==0x80)start--;
+ }
+ if(operation>0 && end<n){
+  end++;while(end<n && ((unsigned char)text[end]&0xc0)==0x80)end++;
+ }
+ if(operation==-2){*cursor=start;return;}
+ if(operation==2){*cursor=end;return;}
+ memmove(text+start,text+end,n-end+1);*cursor=start;
+}
+
+/* Accept only complete trusted startup records; partial reads grant no choice. */
+int
+viewchoice(const char *text, char *policy, int *enabled)
+{
+ const char *space,*value;int length,on;
+ space=strchr(text,' ');if(!space)return -1;
+ length=space-text;if(length<1 || length>31)return -1;
+ value=space+1;
+ if(!strcmp(value,"on\n"))on=1;
+ else if(!strcmp(value,"off\n"))on=0;
+ else if(!strcmp(value,"inherited\n") || !strcmp(value,"mapped\n"))on=1;
+ else return -1;
+ memcpy(policy,text,length);policy[length]=0;
+ if(strcmp(policy,"optional") && strcmp(policy,"disabled") && strcmp(policy,"inherited") && strcmp(policy,"configured") && strcmp(policy,"unavailable"))return -1;
+ if(!strcmp(policy,"optional") && strcmp(value,"on\n") && strcmp(value,"off\n"))return -1;
+ *enabled=on;return 0;
+}

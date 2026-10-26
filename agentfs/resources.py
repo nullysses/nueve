@@ -246,7 +246,7 @@ class ResourceScope:
 
     def catalog(self):
         return [{"name": name, **resource.describe(),
-                 **({'networking': self.workspace.networking(), 'audio': self.workspace.audio()} if name == 'workspace' and self.workspace else {}),
+                 **({'networking': self.workspace.networking(), 'audio': self.workspace.audio(), 'plumbing': self.workspace.plumbing()} if name == 'workspace' and self.workspace else {}),
                  "available": resource.available(self),
                  "control_path": f"/{self.sid}/resources/{name}/ctl", "control_readable": False,
                  "control_writable": True, "status_path": f"/{self.sid}/resources/{name}/status",
@@ -349,6 +349,7 @@ class ResourceTools:
                 f"Executor currently available: {str(workspace.snapshot()['available']).lower()}. "
                 f"Guest networking: {workspace.networking()['selection']} (chosen at workspace startup; tool calls cannot change it). "
                 f"Guest audio: {workspace.audio()['selection']} (chosen at startup or explicitly mapped by host; does not prove working hardware). "
+                f"Guest plumbing: {workspace.plumbing()['selection']}; when enabled, /mnt/plumb shares the launching plumber and its routing rules. Sending a message is not proof that a destination opened, or that it opened in this workspace. "
                 "Audio is shared hardware: report actual device/write errors and bytes/status, not that someone heard sound. Do not capture audio merely to verify access. "
                 "Installed architecture link libraries are read-only in the guest namespace. Compile/link Plan 9 code with guest compilers through this workspace, not Debian commands. "
                 "There is no simple-commands-only or per-program allowlist for this workspace. "
@@ -357,7 +358,7 @@ class ResourceTools:
                 "Use resource_write with the discovered workspace control path and a JSON message; workspace.run is not a tool name. "
                 'For a new application window, prefer command="window winwatch", mode="capture" to use the native launcher; '
                 'command="winwatch", mode="window" is the alternative for a supervised program window. '
-                "Gerard's input and response windows start stacked in the left third; prefer free space on the right for applications using native window geometry, without moving the chat windows. "
+                "Gerard's combined chat window starts in the left third; prefer free space on the right for applications using native window geometry, without moving the chat window. "
                 "This is initial placement, not an enforced reserved pane. "
                 "Do not add an extra window launcher in window mode unless another window is intended. "
                 "A launcher exit does not establish the application's state; inspect available guest state before claiming it ran. "

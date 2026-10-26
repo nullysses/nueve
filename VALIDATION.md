@@ -1276,3 +1276,48 @@ human-confirmed audible playback in the restarted setup, distinct from the
 automated tests and independent device/status checks. The agent did not initiate
 playback or recording, identify the playing program, or perform new live model
 inference. See LESSONS.md for exact commands and primary source references.
+
+
+## 2026-10-26: combined Gerard chat and launcher rename (live check pending)
+
+Automated: **196 tests passed in 16.367s**, using
+`python3 -m unittest discover -s tests -v` with required local network/FUSE access.
+`git diff --check` passed. New checks cover UTF-8 insertion/character deletion,
+atomic input limits, multiline framed input, oversized/truncated/NUL frames,
+independent Markdown sections across turns, literal questions, exact raw bytes,
+local command output, repeated generations, and partial/error response retention.
+The existing backend, namespace, resource, policy, web, mount and animation tests
+continue to pass. The wire bootstrap test now verifies `/usr/glenda/bin/gerard`
+and explicit installation checks. Portable tests use the actual C helper code
+and controller framing/snapshot implementation; they do not draw a rio window.
+
+Live: the old 5645 listener was absent and `.runtime/guest` was unmounted. No
+writes were made through it. QEMU and bootstrap services were started on the
+existing disk with `--vm-audio pa --guest-timeout 1800`. At this record the guest
+export has not reconnected: native compilation, installed-launcher comparison,
+combined-window typing/scrolling/resizing/animation, backend switching and native
+window/execution validation remain pending. No live model inference was run.
+The launcher name changes; project/workspace and 9P paths remain Nueve.
+
+### Optional deadlines, native settings and plumbing follow-up — 2026-10-26
+
+**206 automated tests pass in 16.578 seconds**; `git diff --check` passes. This
+includes new no-overall-deadline wait/cancel/global-capacity tests, fake Codex
+execution/output-limit checks, bounded Ollama I/O, invalid deadline values,
+MCP budgets, complete settings-record parsing, and plumbing state/wire tests.
+Positive-deadline timeout/reaping tests remain passing. All inference is fake;
+no credentials or paid/live model calls are used. CLI help checks expose
+`--timeout`, `--model-io-timeout` and `--guest-plumbing-policy`.
+
+The native settings dialog and combined input/history source are implemented,
+but have not yet been compiled or visually checked in the restarted guest.
+Shared plumbing's native srvfs projection has not been exercised in the guest;
+ports/rules, routing and actual delivery remain unverified. Its opt-in scope is
+the launching plumber, not a new workspace-local service. No audible or other
+new graphical effect is claimed for this change.
+
+The guest briefly connected during the first supervisor reload; the reload
+closed that session while leaving QEMU alive. Updated host services were started
+with `--no-vm --timeout 0 --guest-timeout 1800`. The bridge currently awaits the
+outer-shell launcher. Live native build/UI and per-backend regression checks
+remain pending; saved files were not changed through an unmounted pathname.

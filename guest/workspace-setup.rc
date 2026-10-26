@@ -127,4 +127,16 @@ if(~ $gerard_network on){
 		echo /net.alt /srv/$prefix.netalt >> $base/mounts
 	}
 }
+# Explicitly shared native service; routing rules belong to the launching plumber.
+if(~ $gerard_plumbing on){
+ if(! test -e /mnt/plumb/send){
+  echo 'Plumbing requires /mnt/plumb/send in the launching namespace.' >[1=2]
+  exit plumbing-unavailable
+ }
+ mkdir -p $root/mnt/plumb
+ srvfs $prefix.plumb /mnt/plumb
+ if(! ~ $status '')
+  exit plumbing-export
+ echo /mnt/plumb /srv/$prefix.plumb >> $base/mounts
+}
 echo namespace-ready > $base/setup.ready

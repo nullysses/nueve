@@ -1,8 +1,8 @@
 #!/bin/rc
-# Save once as /usr/glenda/bin/nueve; run in the rio window used for chat.
+# Save once as /usr/glenda/bin/gerard; run in the rio window used for chat.
 # Fixed loopback-only host services are started by python3 -m tools.session.
 if(! ~ $#* 0){
-	echo 'usage: nueve'
+	echo 'usage: gerard'
 	exit usage
 }
 ip/ipconfig
@@ -18,16 +18,23 @@ if(! test -e /srv/agent9){
 }
 service=nueve.setup.$pid
 if(! srv -n tcp!10.0.2.2!5643 $service /n/nueve-setup){
-	echo 'Start python3 -m tools.session on Debian, then run nueve again.'
+	echo 'Start python3 -m tools.session on Debian, then run gerard again.'
 	exit setup
 }
 rm /srv/$service
 # Install a persistent launcher; temporary service mounts do not survive reboot.
-mkdir -p /usr/glenda/bin
-if(test -e /usr/glenda/bin/nueve)
-	chmod u+w /usr/glenda/bin/nueve
-cp /n/nueve-setup/start.rc /usr/glenda/bin/nueve
-chmod u+wx /usr/glenda/bin/nueve
+if(! mkdir -p /usr/glenda/bin)
+ exit install
+if(test -e /usr/glenda/bin/gerard){
+ if(! chmod u+w /usr/glenda/bin/gerard)
+  exit install
+}
+if(! cp /n/nueve-setup/start.rc /usr/glenda/bin/gerard)
+ exit install
+if(! chmod u+wx /usr/glenda/bin/gerard)
+ exit install
+if(! cmp /n/nueve-setup/start.rc /usr/glenda/bin/gerard)
+ exit install
 echo 'Connecting the writable workspace...'
 rc /n/nueve-setup/export-workspace.rc /usr/glenda/nueve 10.0.2.2!5644 &
 # The host starts the combined backend only after verifying the guest mount.

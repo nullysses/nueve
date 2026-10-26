@@ -371,6 +371,31 @@ class WorkspaceWireTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(broker.active)
         for item in (sid,other):await asyncio.to_thread(self.client.put,f'{item}/ctl',b'close')
 
+    async def test_plumbing_wire_selection_isolated_and_frozen(self):
+        self.agent.workspaces=WorkspaceBroker(WorkspaceConfig('bounded','/usr/glenda/nueve'))
+        sid=(await asyncio.to_thread(self.client.get,'clone')).decode().strip()
+        other=(await asyncio.to_thread(self.client.get,'clone')).decode().strip()
+        self.assertEqual(await asyncio.to_thread(self.client.get,f'{sid}/plumbing'),b'optional off\n')
+        await asyncio.to_thread(self.client.put,f'{sid}/plumbing',b'on')
+        self.assertEqual(await asyncio.to_thread(self.client.get,f'{other}/plumbing'),b'optional off\n')
+        snapshot=await asyncio.to_thread(self.client.open,f'{sid}/plumbing',0)
+        self.assertEqual(await asyncio.to_thread(self.client.read,snapshot,0,3),b'opt')
+        self.assertEqual(await asyncio.to_thread(self.client.read,snapshot,3,64),b'ional on\n')
+        await asyncio.to_thread(self.client.clunk,snapshot)
+        fd=await asyncio.to_thread(self.client.open,f'{sid}/plumbing',1)
+        with self.assertRaises(RuntimeError):await asyncio.to_thread(self.client.write,fd,b'off',1)
+        with self.assertRaises(RuntimeError):await asyncio.to_thread(self.client.write,fd,b'yes',0)
+        await asyncio.to_thread(self.client.clunk,fd)
+        self.assertIn(b'plumbing on\n',await asyncio.to_thread(self.client.get,f'{sid}/workspace-config'))
+        with self.assertRaises(RuntimeError):await asyncio.to_thread(self.client.put,f'{sid}/plumbing',b'off')
+        caps=json.loads(await asyncio.to_thread(self.client.get,f'{sid}/capabilities'))
+        self.assertTrue(caps['workspace']['plumbing']['enabled'])
+        self.assertIn('/mnt/plumb',caps['workspace']['plumbing']['paths'])
+        self.agent.reset(self.agent.get(sid))
+        await asyncio.to_thread(self.client.put,f'{sid}/backend',b'codex')
+        self.assertTrue(self.agent.get(sid).workspace.plumbing()['enabled'])
+        for name in (sid,other):await asyncio.to_thread(self.client.put,f'{name}/ctl',b'close')
+
     async def test_disabled_workspace_has_explicit_empty_configuration(self):
         self.agent.workspaces=None
         sid=(await asyncio.to_thread(self.client.get,'clone')).decode().strip()
@@ -380,7 +405,7 @@ class WorkspaceWireTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_executor_lease_and_qids_remain_distinct(self):
         connection=Connection(self.agent,None,None)
-        paths=[(self.sid,n) for n in ('request','response','windows','workspace','workspace-config','network','audio')]
+        paths=[(self.sid,n) for n in ('request','response','windows','workspace','workspace-config','network','audio','plumbing')]
         qids=[Reader(connection.qid(p)).unpack('BIQ')[2] for p in paths]
         self.assertEqual(len(qids),len(set(qids)))
         with self.assertRaises(RuntimeError):

@@ -22,8 +22,11 @@ class WorkspaceConfig:
     services: tuple = ()
     network_policy: str = 'optional'
     audio_policy: str = 'optional'
+    plumbing_policy: str = 'optional'
 
     def __post_init__(self):
+        if self.plumbing_policy not in ('optional', 'disabled'):
+            raise ValueError('guest plumbing policy must be optional or disabled')
         if self.audio_policy not in ('optional', 'disabled'):
             raise ValueError('guest audio policy must be optional or disabled')
         if self.network_policy not in ('optional', 'disabled'):
@@ -67,6 +70,7 @@ class WorkspaceConfig:
                 'shell': 'rc',
                 'network_policy': 'inherited' if self.mode == 'full' else self.network_policy,
                 'audio_policy': 'inherited' if self.mode == 'full' else self.audio_policy,
+                'plumbing_policy': 'inherited' if self.mode == 'full' else self.plumbing_policy,
                 'read_only_link_libraries': ['/amd64/lib (when installed)', '/386/lib (when installed)'],
                 'command_policy': 'general rc commands and installed programs within the selected namespace; no per-program allowlist',
                 'filesystem': {'persistent_writes': self.cwd if self.mode == 'bounded' else 'chosen guest identity permissions',
@@ -78,7 +82,7 @@ class WorkspaceConfig:
                 'services': [{'source': p, 'path': d, 'access': a} for p, d, a in self.services],
                 'limits': {'command_bytes': 384, 'seconds': self.seconds,
                            'output_bytes_per_stream': self.output_bytes, 'global_jobs': self.max_jobs},
-                'graphics': 'native nested rio; input and responses initially stacked in left third, right two thirds available for applications; shared draw, not graphical isolation',
+                'graphics': 'native nested rio; combined chat window initially in left third, right two thirds available for applications; shared draw, not graphical isolation',
                 'capture': 'stdout/stderr are bounded UTF-8 text with replacement; window output goes to its native console',
                 'job_accounting': 'supervised rc note groups; native rio/daemon launches may outlive their launcher; not a whole-guest process quota',
                 'process_environment': 'fresh child namespace per command; files and selected rio persist, child cd/env/binds do not',
@@ -105,6 +109,7 @@ class WorkspaceChannel:
         self.pending = None
         self.network_enabled = False
         self.audio_enabled = False
+        self.plumbing_enabled = False
         self.config_frozen = False
         self.changed = asyncio.Event()
         self.jobs = {}
@@ -118,7 +123,8 @@ class WorkspaceChannel:
                 ''.join(f'{access} {path}\n' for path, access in c.devices) +
                 ''.join(f'service {access} {source} {dest}\n' for source, dest, access in c.services) +
                 ('network on\n' if self.network_enabled else '') +
-                ('audio on\n' if self.audio_enabled else '')).encode()
+                ('audio on\n' if self.audio_enabled else '') +
+                ('plumbing on\n' if self.plumbing_enabled else '')).encode()
 
     def networking(self):
         policy = 'inherited' if self.broker.config.mode == 'full' else self.broker.config.network_policy
@@ -139,6 +145,28 @@ class WorkspaceChannel:
         if enabled and self.broker.config.network_policy == 'disabled':
             raise ValueError('guest networking is disabled by host configuration')
         self.network_enabled = enabled
+
+    def plumbing(self):
+        policy = 'inherited' if self.broker.config.mode == 'full' else self.broker.config.plumbing_policy
+        enabled = policy == 'inherited' or self.plumbing_enabled
+        return {'policy': policy, 'enabled': enabled,
+                'selection': 'inherited' if policy == 'inherited' else 'on' if enabled else 'off',
+                'locked': bool(self.config_frozen or self.owner or self.ready or self.lost or self.closed),
+                'paths': ['/mnt/plumb'] if enabled else [],
+                'scope': 'shared launching guest plumber; its routing/rules and destination namespaces apply',
+                'availability': 'requires an existing /mnt/plumb/send in the launching namespace',
+                'change': 'choose before opening a new workspace; existing workspaces are unchanged'}
+
+    def select_plumbing(self, enabled):
+        if type(enabled) is not bool:
+            raise ValueError('plumbing selection requires on or off')
+        if self.config_frozen or self.owner or self.ready or self.lost or self.closed or self.jobs or self.pending:
+            raise ValueError('plumbing is a startup choice; open a new workspace to change it')
+        if self.broker.config.mode == 'full':
+            raise ValueError('full guest mode inherits plumbing')
+        if enabled and self.broker.config.plumbing_policy == 'disabled':
+            raise ValueError('guest plumbing is disabled by host configuration')
+        self.plumbing_enabled = enabled
 
     def audio(self):
         paths = ('/dev/audio', '/dev/audioctl', '/dev/audiostat', '/dev/volume')
@@ -214,7 +242,7 @@ class WorkspaceChannel:
                 if k in latest:
                     latest[k] = latest[k][:768]
         return {'workspace_id': self.identity, 'available': bool(self.ready and self.owner and not self.lost and not self.closed),
-                'environment': self.broker.config.describe(), 'rio': self.ready, 'networking': self.networking(), 'audio': self.audio(),
+                'environment': self.broker.config.describe(), 'rio': self.ready, 'networking': self.networking(), 'audio': self.audio(), 'plumbing': self.plumbing(),
                 'jobs': summaries, 'latest_job': latest,
                 'reserved_jobs': sum((self.identity, j) in self.broker.active for j in self.jobs),
                 'global_reserved_jobs': len(self.broker.active)}

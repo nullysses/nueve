@@ -27,8 +27,8 @@ class Codex:
                  max_stdout=MAX_STDOUT, max_stderr=MAX_STDERR, files=None, resources=None, policy=None, budgets=None):
         if not workdir or not Path(workdir).is_absolute() or not Path(workdir).is_dir():
             raise ValueError("Codex workdir must be an explicit existing absolute directory")
-        if not math.isfinite(timeout) or timeout <= 0:
-            raise ValueError("Codex timeout must be finite and positive")
+        if not math.isfinite(timeout) or timeout < 0:
+            raise ValueError("Codex timeout must be finite and nonnegative (0 disables the overall deadline)")
         if not 0 < max_stdout <= MAX_STDOUT or not 0 < max_stderr <= MAX_STDERR:
             raise ValueError("invalid Codex output limits")
         if sys.platform != "linux":
@@ -44,7 +44,7 @@ class Codex:
 
     def capabilities(self):
         limits = {"context_bytes": MAX_CONTEXT, "stdout_bytes": self.max_stdout,
-                  "stderr_bytes": self.max_stderr, "timeout_seconds": self.timeout}
+                  "stderr_bytes": self.max_stderr, "timeout_seconds": self.timeout or None, "deadline_enabled": bool(self.timeout)}
         if self.files:
             limits.update(file_bytes=65536, directory_entries=128)
         guest = guest_capabilities(self.files, native=True)
@@ -108,7 +108,7 @@ class Codex:
                      "-c", "sandbox_workspace_write.network_access=false"]
         if self.model:
             argv += ["--model", self.model]
-        deadline = time.monotonic() + self.timeout
+        deadline = time.monotonic() + self.timeout if self.timeout else float("inf")
         if self.resources:
             context = current_resources.get()
             if context is None or context[2] is None:
@@ -122,7 +122,7 @@ class Codex:
             # modules or persist account/user MCP configuration.
             values = {"command": sys.executable,
                       "args": ["-I", proxy, "--host", address[0], "--port", str(address[1]),
-                               "--session", scope.sid, "--deadline", str(deadline),
+                               "--session", scope.sid, "--deadline", str(deadline if self.timeout else 0),
                                "--max-calls", str(self.budgets.tool_calls)],
                       "cwd": str(Path(__file__).resolve().parent.parent),
                       "enabled_tools": list(self.resources.names), "required": True,

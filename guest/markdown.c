@@ -183,3 +183,20 @@ mdparse(const char *raw, MdDoc *doc, int literal)
  }
  return 0;
 }
+
+/* Append independent display sections; do not let fences/styles cross turns. */
+int
+mdappend(MdDoc *dest, const char *text, int literal, int kind)
+{
+ MdDoc part;MdLine *lines;int i;
+ memset(&part,0,sizeof part);
+ if(mdparse(text,&part,literal)<0)return -1;
+ lines=realloc(dest->lines,(dest->count+part.count)*sizeof(MdLine));
+ if(lines==0 && dest->count+part.count){mdfree(&part);return -1;}
+ dest->lines=lines;
+ for(i=0;i<part.count;i++){
+  if(kind>=0)part.lines[i].kind=kind;
+  dest->lines[dest->count+i]=part.lines[i];
+ }
+ dest->count+=part.count;free(part.lines);return 0;
+}

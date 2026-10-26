@@ -95,6 +95,64 @@ class GerardTests(unittest.TestCase):
         finally:
             self.c.mdfree(ctypes.byref(doc))
 
+    def test_settings_accepts_complete_host_choices_only(self):
+        self.c.viewchoice.argtypes=[ctypes.c_char_p,ctypes.c_void_p,ctypes.POINTER(ctypes.c_int)]
+        for record,expected in ((b'optional off\n',('optional',0)),(b'optional on\n',('optional',1)),
+                                (b'inherited inherited\n',('inherited',1)),(b'configured mapped\n',('configured',1)),
+                                (b'disabled off\n',('disabled',0)),(b'unavailable off\n',('unavailable',0))):
+            policy=ctypes.create_string_buffer(32);on=ctypes.c_int(-1)
+            self.assertEqual(self.c.viewchoice(record,policy,ctypes.byref(on)),0)
+            self.assertEqual((policy.value.decode(),on.value),expected)
+        for record in (b'',b'optional on',b'optional o',b'optional on\nextra',b'optional mapped\n',b'fake on\n',b'optional  on\n'):
+            policy=ctypes.create_string_buffer(32);on=ctypes.c_int(-1)
+            self.assertEqual(self.c.viewchoice(record,policy,ctypes.byref(on)),-1)
+            self.assertEqual(on.value,-1)
+
+    def test_utf8_composer_editing_and_atomic_limits(self):
+        self.c.viewinsert.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_int), ctypes.c_char_p]
+        self.c.viewedit.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.c_int]
+        draft = ctypes.create_string_buffer(16385)
+        cursor = ctypes.c_int(0)
+        for text in ('café ', '日本語', '\nnext'):
+            self.assertEqual(self.c.viewinsert(draft, len(draft), ctypes.byref(cursor), text.encode()), 0)
+        self.assertEqual(draft.value.decode(), 'café 日本語\nnext')
+        self.c.viewedit(draft, ctypes.byref(cursor), -2)  # left across t
+        self.c.viewedit(draft, ctypes.byref(cursor), -1)  # erase x
+        self.assertEqual(draft.value.decode(), 'café 日本語\nnet')
+        cursor.value = len('café 日本語'.encode())
+        self.c.viewedit(draft, ctypes.byref(cursor), -1)
+        self.assertEqual(draft.value.decode(), 'café 日本\nnet')
+        self.c.viewedit(draft, ctypes.byref(cursor), -2)
+        self.c.viewedit(draft, ctypes.byref(cursor), 1)
+        self.assertEqual(draft.value.decode(), 'café 日\nnet')
+        before = bytes(draft); position = cursor.value
+        self.assertEqual(self.c.viewinsert(draft, len(draft), ctypes.byref(cursor), b'x'*16385), -1)
+        self.assertEqual(bytes(draft), before); self.assertEqual(cursor.value, position)
+        draft.value = b'x'*16384; cursor.value = 16384
+        self.assertEqual(self.c.viewinsert(draft, len(draft), ctypes.byref(cursor), b'x'), -1)
+        self.c.viewedit(draft, ctypes.byref(cursor), -1)
+        self.assertEqual(self.c.viewinsert(draft, len(draft), ctypes.byref(cursor), b'y'), 0)
+
+    def test_scrollback_sections_do_not_leak_markup_or_mutate_raw(self):
+        self.c.mdappend.argtypes = [ctypes.POINTER(Doc), ctypes.c_char_p, ctypes.c_int, ctypes.c_int]
+        doc = Doc()
+        pieces = [(b'You', 0, 1), ('**literal question** 日本語'.encode(), 1, 0),
+                  (b'Assistant', 0, 1), (b'```\n  /\\_/\\\n ( o.o )', 0, -1),
+                  (b'Client error: timeout', 1, 5), (b'You', 0, 1),
+                  (b'next question', 1, 0), (b'# Next answer', 0, -1)]
+        original = list(pieces)
+        try:
+            for text, literal, kind in pieces:
+                self.assertEqual(self.c.mdappend(ctypes.byref(doc), text, literal, kind), 0)
+            lines = [(ctypes.string_at(doc.lines[i].text).decode(), doc.lines[i].kind) for i in range(doc.count)]
+            self.assertIn(('**literal question** 日本語', 0), lines)
+            self.assertIn(('  /\\_/\\', 3), lines)
+            self.assertIn(('Client error: timeout', 5), lines)
+            self.assertEqual(lines[-1], ('Next answer', 1))
+            self.assertEqual(pieces, original)
+        finally:
+            self.c.mdfree(ctypes.byref(doc))
+
     def test_headings_lists_paragraphs_inline_styles(self):
         lines = self.parse('# Heading\n\nParagraph **bold** *italic* `code`.\n\n- One\n  + Two\n1. First\n2) Second')
         self.assertEqual(lines[0][:2], ('Heading', 1))
@@ -213,6 +271,7 @@ class SnapshotTests(unittest.TestCase):
         base = Path(cls.tmp.name)
         (base/'u.h').write_text('#include <stddef.h>\n#define nil NULL\n')
         (base/'libc.h').write_text(r'''
+#pragma once
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -232,7 +291,9 @@ static inline int testfprint(int fd,const char *fmt,...){va_list ap;int n;va_sta
 #define snprint snprintf
 #define fprint testfprint
 #define print printf
+static inline int readn(int fd,void *buf,int count){int off=0,n;while(off<count && (n=read(fd,(char*)buf+off,count-off))>0)off+=n;return off;}
 #define getwd getcwd
+#define dup(a,b) ((b)<0 ? dup(a) : dup2(a,b))
 static inline int create(const char *p,int mode,int perm){return open(p,mode|O_CREAT|O_TRUNC,perm);}
 static inline int rfork(int flags){(void)flags;return -1;}
 static inline int postnote(int group,int pid,const char *s){(void)group;(void)pid;(void)s;return 0;}
@@ -242,10 +303,19 @@ static inline void exits(const char *s){exit(s ? 1 : 0);}
 #include <u.h>
 #include <libc.h>
 #include "surface.h"
-void responseviewer(char *d,char *r,char *id,int fd,int parent){(void)d;(void)r;(void)id;(void)fd;(void)parent;}
+#include "surface.c"
+void responseviewer(char *d,char *r,char *id,int fd,int parent,int input){(void)d;(void)r;(void)id;(void)fd;(void)parent;(void)input;}
 int main(int argc,char **argv){
  FILE *in;
  char bytes[4096];int n;
+ if(argc==2 && strcmp(argv[1],"--input")==0){char *text=surfaceinput(0);if(!text)return 4;write(1,text,strlen(text));free(text);return 0;}
+ if(argc==2 && strcmp(argv[1],"--local")==0){
+  char cwd[512];directory=getcwd(cwd,sizeof cwd);enabled=1;viewer=getpid();
+  surfacequestion("literal **question**");write(1,"host diagnostic",15);
+  surfacebegin();surfaceappend("# raw answer",12);surfaceend(NULL);surfacefinish();
+  surfacequestion("/backend");write(1,"backend: ollama",15);surfacefinish();
+  surfacequestion("retry question");surfacebegin();surfaceappend("partial",7);surfaceend("timeout; result unknown");surfacefinish();return 0;
+ }
  if(argc!=3 && argc!=4)return 2;
  surfacebegin();puts("accepted");fflush(stdout);getchar();
  in=fopen(argv[1],"rb");if(!in)return 3;
@@ -261,12 +331,38 @@ int main(int argc,char **argv){
 ''')
         cls.exe = base/'writer'
         subprocess.run([cc, '-Wall', '-Wextra', '-Werror', '-I', str(base), '-I', str(ROOT/'guest'),
-                        str(ROOT/'guest/surface.c'), str(base/'driver.c'), '-o', str(cls.exe)],
+                        str(base/'driver.c'), '-o', str(cls.exe)],
                        check=True, capture_output=True)
 
     @classmethod
     def tearDownClass(cls):
         cls.tmp.cleanup()
+
+    def test_local_input_framing_preserves_multiline_and_rejects_bad_frames(self):
+        for raw in ('hello', 'café 日本語\nsecond line', 'x'*16384):
+            data = raw.encode()
+            result = subprocess.run([str(self.exe), '--input'], input=len(data).to_bytes(4, 'big')+data, capture_output=True)
+            self.assertEqual(result.returncode, 0); self.assertEqual(result.stdout, data)
+        for packet in (b'', b'\x00\x00', (0).to_bytes(4,'big'), (16385).to_bytes(4,'big'), b'\xff\xff\xff\xff',
+                       (4).to_bytes(4,'big')+b'ab', (3).to_bytes(4,'big')+b'a\x00b'):
+            result = subprocess.run([str(self.exe), '--input'], input=packet, capture_output=True)
+            self.assertEqual(result.returncode, 4)
+
+    def test_question_diagnostics_and_raw_response_remain_separate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run([str(self.exe), '--local'], cwd=directory, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            base = Path(directory)
+            self.assertEqual((base/'question.1').read_bytes(), b'literal **question**')
+            self.assertEqual((base/'notice.1').read_bytes(), b'host diagnostic')
+            self.assertEqual((base/'response.1').read_bytes(), b'# raw answer')
+            self.assertEqual((base/'question.2').read_bytes(), b'/backend')
+            self.assertEqual((base/'notice.2').read_bytes(), b'backend: ollama')
+            self.assertFalse((base/'response.2').exists(), 'local commands are not assistant answers')
+            self.assertEqual((base/'question.3').read_bytes(), b'retry question')
+            self.assertEqual((base/'response.3').read_bytes(), b'partial')
+            self.assertEqual((base/'error.3').read_bytes(), b'timeout; result unknown')
+            self.assertEqual((base/'view.state').read_bytes(), b'3 Error\n')
 
     def test_exact_raw_files_and_pending_terminal_snapshots(self):
         raw = ('# café 日本語\n\n```\n\t  /\\  \n  | x |\n```\n').encode() + b'x'*10000

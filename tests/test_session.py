@@ -98,7 +98,10 @@ class BootstrapWireTests(unittest.IsolatedAsyncioTestCase):
             port = server.sockets[0].getsockname()[1]
             content = await asyncio.to_thread(session.read_agent, port, "start.rc")
             self.assertEqual(content, ASSETS["start.rc"].read_bytes())
-            self.assertIn(b"/usr/glenda/bin/nueve", content)
+            self.assertIn(b"/usr/glenda/bin/gerard", content)
+            self.assertIn(b"if(! chmod u+wx /usr/glenda/bin/gerard)", content)
+            self.assertIn(b"if(! cmp /n/nueve-setup/start.rc /usr/glenda/bin/gerard)", content)
+            self.assertNotIn(b"/usr/glenda/bin/nueve", content)
             self.assertIn(b"ip/ipconfig", content)
             connection = Connection(agent, None, None)
             names = connection.children(())

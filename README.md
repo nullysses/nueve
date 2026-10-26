@@ -16,14 +16,13 @@ The original transcript-polling `agent9.py` is unchanged. See
 
 ## Gerard’s native workspace (coordinated-window prototype)
 
-Gerard can now start a separately identified **nested rio**. Its labeled **Gerard — input** console and **Gerard — responses** viewer
-live there alongside applications. Questions belong at `you>` in the input
-window. Create a human shell with rio’s normal **New** menu when needed.
-The launcher uses native `window -m` to create one container; rio takes that
-window rather than opening a second container. Input and responses are ordinary
-inner rio windows, initially stacked in the left third; the right two thirds
-remain free for applications. This is **not** an embedded
-or reserved-pane UI. Normal rio keyboard, mouse, scrolling and resizing remain native.
+Gerard starts a separately identified **nested rio**. Its combined **Gerard —
+chat** window lives there alongside applications, with a bottom composer and
+scrollable questions/answers above. Create a human shell with rio’s normal
+**New** menu when needed. The launcher uses native `window -m` for one container;
+rio takes that window rather than opening another container. Chat initially
+occupies the left third, leaving the right two thirds for applications. This is
+native window placement, not a reserved pane or a replacement window manager.
 
 The development launcher now selects a **bounded** guest namespace:
 
@@ -144,6 +143,30 @@ The standard device name is `/dev/audio`; `aud` is not that device pathname.
 This guest's installed audio programs live under `/bin/audio/` (for example
 `audio/pcmconv` and `audio/wavdec`). Inspect actual installed programs with
 `whatis`/directory reads rather than inferring availability from a similar name.
+
+### Workspace settings and plumbing
+
+The native **Gerard — settings** window replaces the accumulating startup console
+questions. Click networking, audio or **shared plumbing**, or press N/A/P, then
+Enter to start; Escape cancels. Options disabled by host configuration or inherited
+in full mode cannot be toggled. Drawing failure preserves console startup choices.
+`/settings` reopens a read-only view for the current workspace, including the
+selected backend and host task deadline. `/backend NAME` still selects a backend;
+deadlines are configured on the host. Frozen permissions require a new workspace.
+
+Shared plumbing defaults off. When selected, bounded setup verifies the launching
+namespace's `/mnt/plumb/send`, then projects that existing native service at
+`/mnt/plumb`. It neither starts a plumber nor changes login namespaces. Missing
+service fails startup clearly. `--guest-plumbing-policy disabled` removes the
+choice; full mode inherits its namespace. Reset/backend switching retain the
+choice; model tool calls cannot enable it. `/plumbing` reports the selection.
+
+This deliberately shares the launching plumber, including its ports and writable
+rules. Messages may reach existing outer-desktop clients, and rules can launch
+programs in the plumber's namespace. This is not workspace-local application
+placement or adversarial isolation. Sending/queuing a message is not proof of
+delivery or a new window. Inspect actual effects. See the native
+[plumber(4) interface](https://9p.io/magic/man2html/4/plumber).
 
 Both Qwen and Codex discover the same `workspace` resource. Try:
 
@@ -279,11 +302,11 @@ srv -n tcp!10.0.2.2!5643 nueve-bootstrap /n/nueve-setup
 rc /n/nueve-setup/start.rc
 ```
 
-The script saves `/usr/glenda/bin/nueve` on the guest disk, restores the optional
+The script saves `/usr/glenda/bin/gerard` on the guest disk, restores the optional
 `agent9` window export, exports only `/usr/glenda/nueve` to the waiting bridge,
 waits for the combined server, then compiles and opens the native chat client.
-On subsequent boots, start the host supervisor and run **`nueve`** in rio
-(or `rc /usr/glenda/bin/nueve` if the guest bin directory is not on your path).
+On subsequent boots, start the host supervisor and run **`gerard`** in rio
+(or `rc /usr/glenda/bin/gerard` if the guest bin directory is not on your path).
 Networking and connection-service initialization are included in that saved
 launcher. No profile or boot files are modified. Window IDs are discovered;
 yesterday's ID is not reused.
@@ -292,9 +315,13 @@ The optional window-export listener writes diagnostics to the guest file
 `/tmp/nueve-export.log`, keeping connection messages out of the chat console.
 Quitting the chat client leaves that export and the workspace bridge running;
 filesystem access does not require the chat client. The saved launcher remains
-owner-writable so later runs can update it.
+owner-writable so later runs can update it. The project/workspace is still Nueve;
+only the guest launch command is `gerard`. To migrate an older installation, run
+`rc /usr/glenda/bin/nueve` once while the host setup service is running, or rerun
+the first-run bootstrap above. That installs the new command; an existing old
+launcher is left as compatibility rather than deleting an unverified guest file.
 
-Host startup waits up to five minutes for the guest step (`--guest-timeout`
+Host startup waits up to thirty minutes for the guest step (`--guest-timeout`
 changes that). Repeated host starts are serialized by `.runtime/session.lock`.
 A matching echo setup server is reused; an outdated one is restarted only when
 its exact command and repository working directory identify the local setup
@@ -307,17 +334,17 @@ Ctrl-C stops only this supervisor's host services, including their descendant
 jobs, and attempts to unmount its workspace. Reused services and QEMU are left
 running. Shut down 9front from the guest when finished. Unexpected service exits
 or mount loss stop the session instead of silently reconnecting to a replacement
-mount. Restart the supervisor and rerun `nueve` after repairing a lost export.
+mount. Restart the supervisor and rerun `gerard` after repairing a lost export.
 In-memory chat histories are not restored. The host cannot type into an
 unexported rio window: the first guest bootstrap remains manual.
 
 ## Gerard response surface
 
-Gerard keeps questions and `/reset`, `/backends`, `/backend [NAME]`, `/quit` in
-its **Gerard — input** console at `you>` inside the selected workspace. A second native libdraw window, labeled
-**Gerard — responses**, displays the latest answer. Type questions in the console,
-not in the response window. The separate native window executor uses the same inner rio service; neither
-chat window is used as an application execution console.
+Gerard uses one native libdraw window, **Gerard — chat**, initially in the left
+third of its rio. Questions and `/reset`, `/backends`, `/backend [NAME]`,
+`/network`, `/audio`, `/quit` go in the bottom composer. Questions, answers and
+command results scroll above it. The right side remains available for native
+applications, which use the same workspace executor and rio service.
 
 Both Codex and Qwen receive host instructions to use this Markdown subset when
 helpful, fence code/ASCII art, and honor explicit plain-text or exact-format
@@ -341,20 +368,33 @@ links are not fully interpreted. HTML stays inert text. No code or link executes
 Links display their label **and full destination**, and file references remain
 visible. This increment has no clickable lookup/plumbing or arbitrary text
 selection inside the drawn response: use Copy raw, the raw view, or open/cat its
-snapshot in a native editor/console for selection and saving. Rio's selection,
-scrolling and input in the native input console are not rewritten by animation.
+snapshot in a native editor/console for selection and saving. The composer provides keyboard editing; drawn history has no arbitrary selection.
 
-In the response window:
+In the chat window:
 
-- Mouse wheel / Up / Down / Page Up / Page Down: vertical scrolling; Home/End jump.
-- Left/Right: horizontal scrolling of preformatted text.
-- `r`: toggle Markdown/raw; `c`: copy the **exact displayed snapshot** to `/dev/snarf`.
-- Button 2 menu: Copy raw, Toggle raw, Abandon result.
-- `x` while working: send the existing conversation `cancel` control. This abandons
-  the result; the backend worker may continue and retains its capacity reservation
-  until it finishes/cleans up. Cancellation does not roll back prior effects.
-- `q` / normal rio close: close only the response view. The conversation remains
-  in its input console and subsequent responses fall back to raw console output.
+- Enter sends the draft. Ctrl-N inserts a newline; Ctrl-V or Paste in the button 2
+  menu inserts snarf text, preserving pasted newlines and UTF-8. The composer shows
+  two wrapped lines around the cursor; longer drafts scroll within it.
+- Left/Right move through UTF-8 characters; Backspace/Delete erase; Ctrl-A/Ctrl-E
+  move to start/end and Ctrl-U clears the draft. Input is limited to 16384 bytes.
+- Wheel / Up / Down / Page Up / Page Down scroll history; Home/End jump.
+- The button 2 menu provides Send, Paste, Copy latest raw, Toggle latest raw,
+  Abandon result, horizontal code panning, and Quit chat. Ordinary letters always
+  type text; they are no longer viewer shortcuts. Escape shows a controls hint.
+- Ctrl-C or Abandon result sends the existing conversation cancellation. This
+  abandons the result; backend work may continue until cleanup and effects are
+  not rolled back. A draft can be edited while waiting, but a second request is
+  not submitted until the previous request has returned.
+- `/quit`, Quit chat, or normal rio close ends this chat connection. Its human rio
+  and applications remain alive. Use `console` mode for the former console UI.
+
+The scrollback is local to this client run, independent of model history. `/reset`
+clears model context while retaining the selected backend; visible local history
+remains. Rendering is bounded to approximately 2 MiB / 65536 lines; older local
+sections are omitted with a notice when that bound is reached. Raw snapshots
+remain available. Raw mode/Copy refer to the latest assistant response, not an
+assembled or reformatted transcript. Commands/errors are displayed separately in
+amber. Switching raw mode restores scrollback without changing its source.
 
 After accepted submit, a fixed header cycles `Working.`, `Working..`, `Working...`
 at 450 ms intervals. A separate drawing/event process remains responsive while
@@ -365,7 +405,9 @@ sections are shaded amber, separate from assistant text; this is presentation,
 not a new provenance/security boundary or proof inferred from model prose.
 
 Each run retains exact response bytes (up to the protocol's 262144-byte bound)
-in `/tmp/gerard.<launcher-pid>/response.N`, printed in the input console.
+in `/tmp/gerard.<launcher-pid>/response.N`. Local `question.N` and `notice.N`
+retain input and command diagnostics separately; no prompt or animation is added
+to the raw response.
 `error.N` contains client/transport diagnostics separately; on a failed read,
 `response.N` may contain only the bytes received before failure. `view.state` is
 local UI state only. No animation is added to response snapshots, the host's
@@ -376,7 +418,7 @@ not model-writable workspace files and are not a persistent conversation store.
 The new automated parser/state/snapshot tests use the host system C compiler
 (`cc`); they skip when it is unavailable. This is a test-only requirement.
 
-The normal `nueve` / `chat.rc` launcher builds the surface with 9front's existing
+The normal `gerard` / `chat.rc` launcher builds the surface with 9front's existing
 C compiler, libdraw and libevent (no new guest dependencies). An older host must
 be restarted to register the new read-only source assets; the development
 supervisor checks the complete setup asset set before reusing its setup service.
@@ -387,9 +429,10 @@ For the console-only compatibility path:
 rc /n/agent/chat.rc tcp!10.0.2.2!5645 console
 ```
 
-If drawing initialization fails, Gerard also falls back to the console. The
-surface is intentionally a latest-response viewer, not the future full Gerard
-workspace, an interactive terminal, a browser, or an executable Markdown surface.
+If drawing initialization fails, Gerard falls back to its console. Once the
+combined chat has started, closing it closes the chat instead of leaving a hidden
+console waiting for input. This is native text chat, not a browser, general editor
+or executable Markdown surface.
 
 ## Host workflow policy and budgets
 
@@ -447,17 +490,40 @@ requires model judgment; inspect runtime evidence and files.
 | `--model-replies` | 9 | 24 | 1–64 per turn |
 | `--generated-tokens` | 1024 | 4096 | 64–8192 per Ollama reply |
 | `--context-tokens` | 16384 | 16384 | 2048–65536 for Ollama |
-| `--timeout` | 120 s | 120 s | finite positive deadline |
+| `--timeout` | 120 s standalone | 0 in development launcher | 0 disables; otherwise finite positive seconds |
 
 Server flags override individual preset values. Example: `--budget-preset
 development --tool-calls 32 --model-replies 20`. Inference context must fit the
 installed model and host memory; larger values are not guaranteed to work.
-The native client's existing response alarm is 150 seconds, so raising host
-deadlines beyond that does not extend the client alarm. Web operations still
-have at most 15 seconds, rio operations five seconds, and the global two-job and
-four-resource-operation capacity limits are unchanged. Payload/file/URL limits,
-SSRF/TLS checks, pinned mounts, workspace scope, command allowlists and credential
-isolation remain enforced in both modes.
+The budget preset alone does not alter the deadline: standalone `agentfs` defaults
+to 120 seconds, while `tools.session` defaults to `--timeout 0` (no overall task
+deadline). Both accept `--timeout SECONDS`. Gerard no longer imposes its former
+150-second response cutoff. The intentional blocking response wait lasts until
+completion, error, cancellation or disconnection; it is not bounded by an overall
+client timer. Request setup/commands retain 15-second I/O alarms and cleanup
+retains its five-second bound.
+
+```sh
+python3 -m tools.session --no-vm --timeout 0
+# Or choose a finite ten-minute overall deadline:
+python3 -m tools.session --no-vm --timeout 600
+# Standalone server with no overall deadline:
+python3 -m agentfs --backend ollama --timeout 0 --model-io-timeout 900
+```
+
+Ollama still uses a finite socket I/O timeout, configurable with
+`--model-io-timeout` (600 seconds by default); this is a per-I/O wait, not a shared
+turn stopwatch. Web operations retain their 15-second bound, rio/resource calls
+retain their own short waits, and guest supervised jobs retain `--guest-seconds`.
+Finite tool/reply/output budgets, global capacity, payload/path/URL limits,
+SSRF/TLS checks, pinned mounts, command permissions and credential isolation
+remain enforced. Capability metadata uses `timeout_seconds: null` and
+`deadline_enabled: false` when no task deadline is configured.
+
+Cancellation still abandons the result rather than promising backend termination.
+With no overall deadline, a Codex worker can continue until it exits or the host
+service is stopped; its reserved capacity is retained throughout cleanup.
+Ollama's current I/O wait remains bounded. No uncertain mutation is retried.
 
 These tool/reply/token budgets apply to Ollama's host loop. Codex uses the same
 host-selected policy instructions, one bounded CLI invocation, and the configured
@@ -1146,11 +1212,11 @@ rc /n/agent/chat.rc
 
 `chat.rc` establishes a fresh mount, copies the fixed client/executor/parser/drawing sources into a new
 `/tmp/gerard.<pid>` directory, compiles with 6c/6l or 8c/8l, and starts the input client
-in this window plus its response surface. It removes its temporary `/srv` entry after mounting. Type a
-question at `you>`; replies appear after `Gerard>`. `/reset` clears the model's history; `/quit` closes the
+in its native chat window. It removes its temporary `/srv` entry after mounting. Type a
+question in the bottom composer; replies appear in the history above. `/reset` clears the model's history; `/quit` closes the
 conversation. `/backends` and `/backend [NAME]` discover and select registered
-backends as described above. Each line is one question. Filesystem clients can submit multiline
-questions directly. Build directories are intentionally retained for inspection.
+backends as described above. Enter sends the draft; Ctrl-N inserts a newline, and pasted multiline text
+remains one question. Console compatibility still accepts one question per line. Build directories are intentionally retained for inspection.
 
 After restarting Debian's service, exit the old client and run a fresh `srv`
 using a new service name (for example `agentfs2`), then run `chat.rc` again.
@@ -1231,8 +1297,10 @@ At most 64 conversations, 32 connections, 256 fids per connection, and 128
 outstanding tags per connection are accepted. Idle conversations expire after
 30 minutes when a new conversation is allocated. Close conversations when done.
 Answers are bounded to 256 KiB; Ollama responses to 1 MiB and 1024 generated
-tokens. Default inference deadline is 120 seconds. The native client also uses
-alarms (15 seconds to open, 150 seconds per exchange, 5 seconds on exit/cleanup)
+tokens. Standalone inference defaults to a 120-second deadline; `--timeout 0`
+disables it and is the development launcher default. The native client uses
+alarms for setup/commands (15 seconds) and exit/cleanup (5 seconds), with no fixed
+response-wait cutoff
 to interrupt stalled filesystem operations. Keep the service deadline below the
 client's 150-second exchange limit.
 

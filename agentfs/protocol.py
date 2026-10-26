@@ -1,5 +1,6 @@
 """Filesystem-independent request state machine. All mutation is on one event loop."""
 import asyncio
+import math
 import time
 from dataclasses import dataclass, field
 
@@ -37,6 +38,8 @@ class Session:
 class Agent:
     def __init__(self, backend=None, timeout=120, max_sessions=64, max_jobs=2, ttl=1800,
                  backends=None, default_backend=None, enable_windows=False, resources=None, workspace=None):
+        if not math.isfinite(timeout) or timeout < 0:
+            raise ValueError("task timeout must be finite and nonnegative")
         if backends is None:
             if backend is None:
                 raise ValueError("a backend is required")
@@ -75,7 +78,7 @@ class Agent:
     def capabilities(self, s):
         result = self.registry.describe(s.backend)
         result["protocol"] = {"request_bytes": MAX_REQUEST, "response_bytes": MAX_RESPONSE,
-                              "history_pairs": 10, "timeout_seconds": self.timeout,
+                              "history_pairs": 10, "timeout_seconds": self.timeout or None, "deadline_enabled": bool(self.timeout),
                               "global_jobs": self.max_jobs, "conversations": self.max_sessions}
         result["cancellation"] = "abandons result; capacity reserved until worker and cleanup finish"
         if "windows" in result:
@@ -107,6 +110,21 @@ class Agent:
         if s.workspace is None:
             raise ValueError('guest workspace execution is not configured')
         s.workspace.select_network(value == 'on')
+
+    def plumbing_state(self, s):
+        if s.workspace is None:
+            return 'unavailable off\n'
+        plumbing = s.workspace.plumbing()
+        return f"{plumbing['policy']} {plumbing['selection']}\n"
+
+    def select_plumbing(self, s, value):
+        if value not in ('on', 'off'):
+            raise ValueError('plumbing selection must be on or off')
+        if s.state == 'running' or s.writer is not None or s.history or s.request:
+            raise ValueError('choose plumbing before starting the workspace or conversation')
+        if s.workspace is None:
+            raise ValueError('guest workspace execution is not configured')
+        s.workspace.select_plumbing(value == 'on')
 
     def audio_state(self, s):
         if s.workspace is None:
@@ -206,7 +224,7 @@ class Agent:
 
     async def _complete(self, s, job, messages, sequence):
         try:
-            answer = await asyncio.wait_for(asyncio.shield(job), self.timeout)
+            answer = await asyncio.wait_for(asyncio.shield(job), self.timeout or None)
             if s.sequence != sequence:
                 return
             if not isinstance(answer, str) or not answer.strip():

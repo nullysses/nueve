@@ -2,6 +2,8 @@
 
 The project is Nueve; its native rio chat client is named Gerard. Preserve
 existing protocol paths and historical `agent9` export compatibility when naming UI.
+The guest launcher is `/usr/glenda/bin/gerard`; `/usr/glenda/nueve` remains the
+workspace directory and bootstrap still mounts at `/n/nueve-setup`.
 
 Read `README.md`, `ARCHITECTURE.md`, and the relevant entries in `VALIDATION.md`
 before changing transport, backend, startup, or guest integration. Read
@@ -32,8 +34,9 @@ before changing transport, backend, startup, or guest integration. Read
   and ASCII art without reflowing it. Honor user-requested plain/exact output.
   Formatting must never invent evidence or imply that displayed code executed.
 
-- Gerard questions/commands belong in its labeled input console inside its rio; its libdraw response
-  surface is a separate read-only viewer with shortcuts. Keep raw response bytes
+- Gerard questions/commands belong in the bottom composer of its combined native
+  chat window; responses and local history scroll above it. Console mode remains
+  available for compatibility. Keep raw response bytes
   separate from rendering and animation; never alter host history to style text.
 - Keep prose/list rows wrappable in the narrow chat panel. Adjacent hard lines
   alone are not preformatting evidence; preserve code/ASCII alignment and raw bytes.
@@ -111,7 +114,7 @@ before changing transport, backend, startup, or guest integration. Read
 - Do not proxy `/net/tls` fd commands through exportfs: descriptor numbers belong
   to the caller. Use the native TLS binding; keep all other namespace boundaries.
 - Launch a clean desktop with the native window command; rio takes that invoking
-  window. Keep chat input and responses in separate inner windows. The launch
+  window. Keep the combined chat window inside the selected rio. The launch
   controller waits for rio so the caller cannot draw a shell prompt over it.
 - Resolve the actual new nested rio service from readiness. The prototype uses
   coordinated native windows, not embedded panes. Do not reuse historical IDs.
@@ -131,6 +134,12 @@ before changing transport, backend, startup, or guest integration. Read
 
 ## Validation and records
 
+- Overall task deadlines are host-selected and optional (`--timeout 0`);
+  development sessions default to no overall deadline. Preserve finite operation
+  waits, guest job limits, output/call budgets and capacity until actual cleanup.
+- Shared plumbing is a separate frozen startup choice, default off. It exposes
+  the launching plumber and its routing/rules, not a private inner-rio plumber.
+  Sending a message is not proof of delivery or application placement.
 - Policy and turn budgets are host startup configuration. Standalone defaults
   to strict/standard; the development launcher selects experimental/development.
   Never infer a new permission or policy from guest/page/model declarations.

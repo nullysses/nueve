@@ -19,6 +19,7 @@ MAX_LINE = 65536
 def serve(client, deadline, input_stream, output_stream, max_calls=16):
     if type(max_calls) is not int or not 1 <= max_calls <= 128:
         raise ValueError('invalid resource call budget')
+    deadline = deadline if deadline else float("inf")
     calls = 0
     mutation_unknown = False
     while True:
@@ -90,7 +91,7 @@ def main():
     parser.add_argument('--max-calls', type=int, default=16)
     args = parser.parse_args()
     if (not args.session.isascii() or not args.session.isdigit() or not 1 <= args.port <= 65535
-            or not math.isfinite(args.deadline) or not 1 <= args.max_calls <= 128):
+            or not math.isfinite(args.deadline) or args.deadline < 0 or not 1 <= args.max_calls <= 128):
         parser.error("invalid Nueve resource endpoint")
     serve(ResourceClient((args.host, args.port), args.session), args.deadline,
           sys.stdin.buffer, sys.stdout.buffer, args.max_calls)

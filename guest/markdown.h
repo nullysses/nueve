@@ -14,3 +14,5 @@ struct MdDoc {
 };
 int mdparse(const char*, MdDoc*, int);
 void mdfree(MdDoc*);
+
+int mdappend(MdDoc*, const char*, int, int);

@@ -1,6 +1,7 @@
 """Backend contract and adapters; Ollama's HTTP details stay in this module."""
 import json
 import logging
+import math
 import time
 import urllib.error
 import urllib.request
@@ -33,7 +34,12 @@ class Ollama:
     backend_name = "ollama"
 
     def __init__(self, model, url="http://127.0.0.1:11434", timeout=120, files=None, web=None, windows=None, resources=None,
-                 policy=None, budgets=None):
+                 policy=None, budgets=None, io_timeout=600):
+        if not math.isfinite(timeout) or timeout < 0:
+            raise ValueError("Ollama timeout must be finite and nonnegative")
+        if not math.isfinite(io_timeout) or io_timeout <= 0:
+            raise ValueError("Ollama I/O timeout must be finite and positive")
+        self.io_timeout = io_timeout
         self.model, self.url, self.timeout = model, url.rstrip("/"), timeout
         self.files = files
         self.web = web
@@ -44,7 +50,8 @@ class Ollama:
 
     def capabilities(self):
         limits = {"context_bytes": 4 * 1024 * 1024, "http_response_bytes": 1024 * 1024,
-                  **self.budgets.public(), "timeout_seconds": self.timeout}
+                  **self.budgets.public(), "timeout_seconds": self.timeout or None, "deadline_enabled": bool(self.timeout),
+                  "inference_io_timeout_seconds": self.io_timeout}
         if self.files:
             limits.update(file_bytes=65536, directory_entries=128, path_components=32,
                           tool_calls=self.budgets.tool_calls, model_replies=self.budgets.model_replies)
@@ -89,7 +96,7 @@ class Ollama:
         if self.resources:
             instructions += "\n" + self.resources.instructions(self.policy.mode)
         history.insert(0, {"role": "system", "content": instructions})
-        deadline, calls = time.monotonic() + self.timeout, 0
+        deadline, calls = (time.monotonic() + self.timeout if self.timeout else float("inf")), 0
         sources, web_seen = Sources(), False
         resource_activity = []
         authority = WebAuthority(messages[-1]['content'] if messages else '', self.files)
@@ -98,7 +105,7 @@ class Ollama:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise RuntimeError("Ollama tool execution deadline exceeded")
-            obj = self._request(history, remaining)
+            obj = self._request(history, min(remaining, self.io_timeout))
             if time.monotonic() >= deadline:
                 raise RuntimeError("Ollama tool execution deadline exceeded")
             message = obj.get("message")

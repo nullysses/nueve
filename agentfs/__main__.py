@@ -38,7 +38,8 @@ async def main():
     p.add_argument("--codex-model", default=os.getenv("AGENT9_CODEX_MODEL"),
                    help="Codex model (otherwise CLI default)")
     p.add_argument("--ollama-url", default=os.getenv("AGENT9_OLLAMA_URL", "http://127.0.0.1:11434"))
-    p.add_argument("--timeout", type=float, default=120)
+    p.add_argument("--timeout", type=float, default=120, help="overall task seconds; 0 disables the deadline")
+    p.add_argument("--model-io-timeout", type=float, default=600, help="finite Ollama socket I/O timeout in seconds")
     p.add_argument('--policy', choices=('strict', 'experimental'), default='strict', help='host-owned workflow policy')
     p.add_argument('--budget-preset', choices=('standard', 'development'), default='standard')
     for flag in ('tool-calls', 'model-replies', 'generated-tokens', 'context-tokens'):
@@ -58,6 +59,7 @@ async def main():
     p.add_argument("--codex-cli", default=os.getenv("AGENT9_CODEX_CLI", "codex"),
                    help="Codex executable path or command name, without arguments")
     p.add_argument('--guest-workspace', choices=('bounded', 'full'), help='explicit guest execution namespace; disabled unless selected')
+    p.add_argument('--guest-plumbing-policy', choices=('optional', 'disabled'), default='optional', help='allow shared guest plumbing at startup')
     p.add_argument('--guest-audio-policy', choices=('optional', 'disabled'), default='optional', help='bounded mode: allow Gerard audio startup selection, or forbid it')
     p.add_argument('--guest-network-policy', choices=('optional', 'disabled'), default='optional', help='bounded mode: allow Gerard to choose guest networking at startup, or forbid it')
     p.add_argument('--guest-cwd', help='absolute guest execution working directory; defaults to --guest-path')
@@ -67,8 +69,10 @@ async def main():
     p.add_argument('--guest-output-bytes', type=int, default=1024)
     p.add_argument('--guest-jobs', type=int, default=4)
     args = p.parse_args()
-    if not math.isfinite(args.timeout) or args.timeout <= 0:
-        p.error("timeout must be finite and positive")
+    if not math.isfinite(args.timeout) or args.timeout < 0:
+        p.error("timeout must be finite and nonnegative (0 disables the deadline)")
+    if not math.isfinite(args.model_io_timeout) or args.model_io_timeout <= 0:
+        p.error("model I/O timeout must be finite and positive")
     try:
         policy = Policy(args.policy)
         budgets = Budgets.configured(args.budget_preset, tool_calls=args.tool_calls, model_replies=args.model_replies,
@@ -108,7 +112,7 @@ async def main():
             if args.guest_workspace == 'bounded' and cwd != files.guest_path:
                 p.error('initial bounded profile cwd must match the verified --guest-path subtree')
             workspace = WorkspaceBroker(WorkspaceConfig(args.guest_workspace, cwd, tuple(devices),
-                args.guest_seconds, args.guest_output_bytes, args.guest_jobs, services=tuple(services), network_policy=args.guest_network_policy, audio_policy=args.guest_audio_policy), files=files)
+                args.guest_seconds, args.guest_output_bytes, args.guest_jobs, services=tuple(services), network_policy=args.guest_network_policy, audio_policy=args.guest_audio_policy, plumbing_policy=args.guest_plumbing_policy), files=files)
         if args.resources_rio or args.resource_config:
             resources = ResourceRegistry.configure(args.resources_rio, files, args.resource_config)
         if workspace:
@@ -137,7 +141,7 @@ async def main():
                 backends[name] = Ollama(args.ollama_model or model or discover_model(),
                                         args.ollama_url, args.timeout, files=files, web=web,
                                         windows=WindowTools(files) if args.windows else None,
-                                        resources=ResourceTools() if resources else None, policy=policy, budgets=budgets)
+                                        resources=ResourceTools() if resources else None, policy=policy, budgets=budgets, io_timeout=args.model_io_timeout)
         agent = Agent(timeout=args.timeout, backends=backends, default_backend=args.backend,
                       enable_windows=args.windows or args.resources_rio, resources=resources, workspace=workspace)
         server = await serve(agent, args.host, args.port)

@@ -1,4 +1,4 @@
 int startworkspace(void);
-int enterworkspace(void);
+int enterworkspace(int);
 int workspacebounds(int, int, int*);
 void stopworkspace(void);

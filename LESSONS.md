@@ -1512,3 +1512,131 @@ was readable. Permissions were audio/volume0666, audioctl0222, audiostat0444.
 Do not diagnose audioctl's deliberate write-only mode as missing access. All jobs
 exited; global capacity returned to zero. No samples were played or recorded,
 and no live model inference or new human visual check was used for these proofs.
+
+
+## 2026-10-26: combine native chat input and history
+
+The former console reader and libdraw viewer were independent processes. Keeping
+that scheduling boundary permits an editable composer while the controller blocks
+on the existing response read. `enterworkspace(1)` now places one native window
+in the union of the former left-column rectangles. The renderer inherits that
+window (`GERARD_CHAT_HERE`) and uses `initdraw` without a second `newwindow`.
+Console compatibility uses the existing console path. This is an actual shared
+native draw surface, not cons text injection or terminal escape editing.
+
+The local pipe uses a four-byte big-endian size and 1..16384 payload bytes.
+Newlines in pasted text must not become extra requests. A renderer submission
+remains outstanding until a new completed display generation is observed; the
+next draft can be edited but not sent during inference. No operation is retried
+on an uncertain pipe write. Native event/timer APIs were inspected in the saved
+installed `/sys/man/2/event`, graphics/window manual export
+(`/tmp/gerard-installed-manuals.txt`) and libevent source
+(`/tmp/gerard-event-source.c`, `einit`/`ekill`). Libevent's exit hook terminates its
+reader children; pipe EOF then releases the chat controller on view closure.
+Actual guest lifecycle verification is still pending.
+
+History sections use independent parser calls. An unfinished assistant fence
+must not consume the following question or a runtime diagnostic. Raw assistant
+bytes stay in response.N; question.N and notice.N are distinct local files.
+Completion is published after diagnostics capture closes. Rendering retains a
+bounded local history, not a modified host/model conversation. Copy/raw refer to
+the latest assistant snapshot. Literal letters now edit input; the button2 menu
+provides the old viewer actions and horizontal code panning.
+
+The user also requested the launcher name `gerard`. The actual old installer
+used `/usr/glenda/bin/nueve`, not `/usr/glenda/bin/rc/nueve`; the initial guessed
+location was corrected after inspecting `guest/start.rc`. Installation now uses
+`/usr/glenda/bin/gerard`, checks copy/chmod/cmp and preserves owner write access.
+Do not rename `/usr/glenda/nueve`, protocol names, or the hardcoded bootstrap
+mount. A proposed `/n/gerard-setup` bootstrap mount was corrected before use:
+start.rc deliberately still reads assets under `/n/nueve-setup`. Exact bootstrap:
+
+```rc
+ip/ipconfig
+ndb/cs
+srv -n tcp!10.0.2.2!5643 gerard-bootstrap /n/nueve-setup
+rc /n/nueve-setup/start.rc
+```
+
+Automated: `python3 -m unittest discover -s tests -v` passed 196 tests in
+16.367s; `git diff --check` passed. New portable tests run actual input editing,
+section merging, framed controller reads, repeated questions/local commands,
+partial responses/errors and separate snapshots. They do not prove libdraw
+appearance or native compilation. An earlier failure was a test still expecting
+the old launcher pathname; it was updated to check the new path and install error
+checks. At the first live attempt, 5645 refused connections and no VM/export was
+running. The existing disk was started using the previously validated output-only
+HDA session command, with a 1800-second guest connection deadline. The host is
+waiting for the operator bootstrap; no guest source or launcher was written
+through the unmounted host directory. No new live inference, graphical success,
+or installed-launcher readback is claimed at this point.
+
+### Follow-up: optional task deadline, settings window and shared plumbing
+
+The user explicitly requested no arbitrary overall task cutoff, a native settings
+window instead of accumulating startup prompts, and plumbing as another startup
+option. `--timeout 0` now means no overall deadline in Agent, Ollama and Codex;
+`tools.session` forwards it by default. Standalone agentfs keeps 120 by default.
+Ollama still bounds each socket I/O wait (`--model-io-timeout`, default 600), and
+all existing tool/output limits and supervised guest job limits remain. Gerard
+no longer alarms after 150 seconds while awaiting a response. Its timer shows
+elapsed time; setup/commands and cleanup retain their short alarms.
+
+Do not pass `inf` as public configuration or JSON. Codex uses zero on the trusted
+MCP argv, converting it internally; capabilities use null and deadline_enabled
+false. With no task deadline, an abandoned Codex worker may retain its slot until
+exit or service shutdown. Cancellation is still abandonment, not termination.
+The GUI Quit action sends the bounded existing close control before exiting so
+an unlimited response read can settle; a failed/unknown close is not retried.
+
+The settings dialog uses a separate native window/process/note group with bounded
+metadata I/O and a human-duration event wait. Networking, audio and plumbing can
+only be selected before the same existing config freeze. `/settings` is a fixed
+current-workspace view; backend and task-deadline fields are information, with
+backend commands/host CLI retaining authority. Partial startup records do not
+authorize a checkbox. Cancel aborts the unstarted conversation. Unknown apply
+writes are not retried. The settings child installs its own note handler rather
+than inheriting the controller's renderer-cleanup handler.
+
+Plumbing on means sharing the launcher's actual mounted `/mnt/plumb` using an
+owned srvfs projection, not starting a new plumber or pretending its namespace
+is the inner rio. Startup requires `/mnt/plumb/send`. This includes writable
+rules and messages may route/launch outside the inner desktop. Full mode inherits
+its namespace; bounded/off has no projection. Provider storage expanded from 24
+to 32 for the maximum 25 providers. Cleanup removes only owned projections.
+The primary [plumber(4) manual](https://9p.io/magic/man2html/4/plumber) describes
+send/rules/output ports and rule-driven launches. Attempts to fetch the upstream
+9front source/manual URLs through the web tool failed; no installed 9front
+plumbing inspection or live message-delivery proof is claimed.
+
+Automated final command:
+
+```sh
+python3 -m unittest discover -s tests -v
+git diff --check
+```
+
+206 tests passed (16.578s). New fake checks include no-deadline waiting and cancel
+capacity retention, finite Ollama I/O, invalid configuration, fake Codex one-shot
+output/cleanup and output bounds, MCP call budgets with zero sentinel, plumbing
+state/guards/reset/backend retention, fragmented 9P reads, invalid writes and
+complete settings-record parsing. An initial no-deadline output test buffered
+its fake stdout until sleeping 30 seconds; `flush=True` makes it test emitted
+output rather than interpreter buffering. Earlier new-test failures used a
+nonexistent Client.clone helper and expected the wrong existing busy message;
+the fixtures now use the actual clone file and a second conversation for global
+capacity. These were automated harness failures, not live inference failures.
+
+The initial supervisor was reloaded to pick up the new host flags/policy. Its
+output then showed that the guest had connected between inspections; the reload
+closed that connection and left QEMU running. The updated host now waits using:
+
+```sh
+python3 -m tools.session --no-vm --timeout 0 --guest-timeout 1800
+```
+
+The operator was asked to relaunch `rc /usr/glenda/bin/gerard` from an outer shell.
+At this record the bridge is waiting again. Native C build, visual layout/input,
+settings interaction and plumbing transport/delivery still need that connection;
+do not treat the 206 passing host tests as those proofs. Do not write through the
+unmounted host path or silently restart a guest workspace to repair this.

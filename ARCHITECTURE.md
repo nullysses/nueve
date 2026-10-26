@@ -13,11 +13,12 @@ The `here` option lets the executable occupy the current terminal. Rio takes
 that invoking window; `guest/workspace.c` does not allocate a second container.
 The actual nested `/srv/rio.USER.PID` is established as before.
 
-`guest/workspace-client.c` then forks one chat child into a native inner console,
-reopening its stdio and retaining the same conversation ID and namespace mount.
-The existing response viewer opens a separate inner window. Startup rectangles
-stack them in the left third and leave the right two thirds for applications; this is initial native placement, not pane
-embedding or a tiling manager. Input receives focus after response startup.
+`guest/workspace-client.c` forks one chat child into a native inner window,
+reopening stdio and retaining the same conversation and namespace mount. For the
+normal graphical client this window occupies the left third from top to bottom.
+The renderer inherits that window and calls `initdraw`, without creating a second
+response window. This is one native chat surface, not simulated pane embedding
+or enforced tiling. Console mode retains a native console compatibility path.
 The human uses rio's New menu for additional shells rather than receiving an
 extra automatic terminal behind the chat UI. Both backends launch apps in the
 same inner service, normally through native `window PROGRAM` rc commands.
@@ -194,13 +195,15 @@ Gerard's supported Markdown subset, preserving literal code/ASCII in fences and
 honoring explicit plain/exact output requests. This changes prompt guidance only;
 the same renderer consumes either backend's unchanged response bytes.
 
-Input stays in the native input console; a focused native response surface is an
-incremental companion, not a new conversation protocol or full workspace. The
-surface forks **after** the namespace-local window executor and creates its own
-window with libdraw `newwindow`/`initdraw`. Thus drawing/keyboard events affect
-only the response window, not the executor's rio namespace or console input.
-Libevent supplies keyboard, mouse, resize and a 450 ms timer. It opens the new
-window's console for its keyboard; there is no focus/keyboard injection.
+The event process draws scrollback above a two-line bottom composer in the same
+native window. The network/controller process remains separate, so inference
+cannot block keyboard, mouse, resize or the 450 ms working timer. The controller
+and renderer communicate through a local pipe with a four-byte big-endian length
+and at most 16384 input bytes (not newline-delimited: pasted newlines are kept).
+The pipe is only internal UI IPC; no 9P or guest execution protocol changed.
+The renderer allows one outstanding submission and retains an editable next
+draft. Startup choices still occur in the launcher console before namespace
+construction. Neither backend gains a new execution/input-injection mechanism.
 
 The input process reads the existing bounded response to EOF and retains exactly
 those bytes in local `response.N` files. Only a completed snapshot is published
@@ -210,7 +213,8 @@ status, and never rewrites source bytes. Complete sequence/state records ignore
 partial reads and stale generations. Working animation occupies only a drawing
 header and never enters response/history/executor files. Inference, resources,
 policies, cancellation semantics and capacity accounting stay on the host.
-Drawing can fail/close independently, with raw console compatibility. The parent
+Drawing initialization can fail into console compatibility; closing an active
+combined window ends the chat connection and leaves its human rio alive. The parent
 cleans up its response-view process group; the view also checks parent liveness.
 
 The display parser preserves code/indented/multiline spacing and uses a fixed
@@ -219,7 +223,12 @@ multiline paragraphs; code and alignment-detected art pan horizontally. Adjacent
 prose lines alone are not preformatting evidence. Raw response bytes remain
 unchanged, with literal raw mode retaining fixed rows. Inline markup is
 styled locally, HTML remains literal, link destinations stay visible and inert.
-Copy writes raw bytes to snarf; no generated command is executed. Known runtime
+Independent question/assistant/notice sections are appended to bounded local
+scrollback with fresh parser state, so an unclosed code fence cannot style the
+next question. Original `response.N`, `question.N` and `notice.N` remain separate.
+Rendering evicts old local sections at about 2 MiB/65536 lines; it never edits
+host conversation history. A completed state is published after command capture
+closes. Copy writes the latest raw assistant bytes to snarf; no generated command is executed. Known runtime
 and source-attribution envelopes receive separate amber presentation. These
 unstructured labels are not authentication: execution truth still comes from
 host records and the guest's confirmed operation results, never the renderer.
@@ -281,13 +290,13 @@ for the prototype and installation/testing; the new agent never reads rio text.
   subreaper which terminates/reaps the CLI and descendants, including helpers
   that create separate sessions. No shell or Codex conversation state lives here.
 * `guest/client.c`: Gerard, Nueve’s native 9front C client using open/read/write and libbio.
-  It reads questions/commands from the original rio console and preserves its
+  It reads framed questions/commands from the local GUI pipe (or console) and preserves its
   existing conversation and independently forked window executor.
 * `guest/surface.c`: retains bounded, byte-exact local response snapshots and
-  publishes complete sequence/state records for a separate native response view.
-* `guest/viewer.c`: a libdraw/libevent process in its own new rio window; 450 ms
+  publishes complete sequence/state records for the combined native chat surface.
+* `guest/viewer.c`: a libdraw/libevent process sharing the native chat window; 450 ms
   timer redraws only a fixed status header while the parent blocks on 9P response
-  reads. It lays out the latest parsed answer, scrolls, copies raw bytes to snarf,
+  reads. It lays out bounded local history and a bottom composer, copies raw bytes to snarf,
   and sends the existing cancel control; no backend logic or shell execution.
 * `guest/markdown.c`, `guest/viewstate.c`: independently testable display-only C
   parser and local sequence/animation lifecycle. The source buffer is immutable.
@@ -621,3 +630,39 @@ per category, with explicit omissions. This is provenance tracking,
 not semantic fact checking or complete prompt-injection resistance. No document
 cache, dedicated 9front documentation retriever, web UI, new guest protocol,
 streaming, or packaging layer is added.
+
+
+## Startup settings, shared plumbing and optional task deadlines
+
+`gerardsettings` runs a native libdraw/libevent dialog in its own child namespace
+and note group before workspace creation. It reads trusted `network`, `audio`,
+`plumbing`, `backend` and capability files. Only complete startup records permit
+checkboxes; apply writes exact on/off values before the existing configuration
+freeze. Cancel closes the unstarted conversation. Unknown writes are not retried.
+`/settings` opens a read-only current-workspace view. The dialog does not grant
+model tools access to startup policy or hot-enable frozen permissions. Backend and
+host deadline information are displayed; existing backend commands still apply.
+
+The new per-conversation `plumbing` node follows the existing network/audio
+selection guards, snapshot behavior and separate QID range. Host optional/disabled
+policy is authoritative. On selection, native setup projects only the already
+mounted `/mnt/plumb` service through an owned srvfs provider and fails if send is
+missing. The private root has no such mount when off. Provider capacity is now 32
+(maximum 25 with configured services, libraries, both networks and plumbing).
+Cleanup removes only this workspace's provider, never the shared plumber. Port
+reads and command-message writes remain native 9P, never document-FUSE editing.
+This explicitly shares the launcher's routing/rules namespace; it is not a new
+plumber in the inner rio, and may address outer clients or launch there.
+
+`--timeout 0` disables the overall task deadline. Protocol wait_for uses None,
+Codex polls its process with finite select waits but no overall expiry, and
+Ollama uses no shared turn stopwatch while keeping a finite per-I/O model wait.
+Codex's MCP adapter receives an explicit zero sentinel, converts it internally
+and retains finite per-call I/O and call/output budgets. Public capabilities emit
+null/false, never JSON Infinity. Finite positive deadlines preserve the original
+termination/reaping behavior. Negative/NaN/infinite configuration is rejected.
+The standalone default remains 120; the development launcher forwards 0 by default.
+Gerard removes the 150-second response alarm while retaining setup/cleanup alarms.
+Cancellation, mount-loss handling and capacity reservations are unchanged: an
+abandoned no-deadline Codex invocation can retain its slot until actual exit or
+service shutdown. Guest job limits are separate and remain finite/configurable.

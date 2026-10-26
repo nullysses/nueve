@@ -9,7 +9,7 @@ from pathlib import Path
 
 MSIZE = 65536
 DMDIR = 0x80000000
-FILES = ("request", "response", "status", "error", "ctl", "backend", "capabilities", "windows", "workspace", "workspace-config", "network", "audio")
+FILES = ("request", "response", "status", "error", "ctl", "backend", "capabilities", "windows", "workspace", "workspace-config", "network", "audio", "plumbing")
 ASSETS = {"client.c": Path(__file__).parent.parent / "guest/client.c",
           "chat.rc": Path(__file__).parent.parent / "guest/chat.rc",
           "export-workspace.rc": Path(__file__).parent.parent / "guest/export-workspace.rc",
@@ -100,6 +100,8 @@ class Connection:
                            2 + sorted(scope.registry.resources).index(path[2])*4)
             if len(path) == 4:
                 number += {"ctl": 1, "status": 2, "result": 3}[path[-1]]
+        elif len(path) == 2 and path[-1] == "plumbing":
+            number = (1 << 44) + int(path[0])
         elif len(path) == 2 and path[-1] == "audio":
             number = (1 << 45) + int(path[0])
         elif len(path) == 2 and path[-1] == "network":
@@ -116,7 +118,7 @@ class Connection:
 
     def stat(self, path):
         directory = self.isdir(path)
-        mode = DMDIR | 0o500 if directory else (0o600 if path[-1] in ("request", "ctl", "backend", "windows", "workspace", "network", "audio") else 0o400)
+        mode = DMDIR | 0o500 if directory else (0o600 if path[-1] in ("request", "ctl", "backend", "windows", "workspace", "network", "audio", "plumbing") else 0o400)
         if len(path) >= 2 and path[1] == "resources" and not directory:
             mode = 0o200 if path[-1] == "ctl" else 0o400
         body = pack("HI", 0, 0) + self.qid(path)
@@ -263,7 +265,7 @@ class Connection:
                     or (mode & 16 and mode & 3 == 0)):
                 raise ValueError("invalid open mode")
             resource = len(fid.path) >= 2 and fid.path[1] == "resources"
-            writable = ((len(fid.path) == 2 and fid.path[-1] in ("request", "ctl", "backend", "windows", "workspace", "network", "audio"))
+            writable = ((len(fid.path) == 2 and fid.path[-1] in ("request", "ctl", "backend", "windows", "workspace", "network", "audio", "plumbing"))
                         or (resource and len(fid.path) == 4 and fid.path[-1] == "ctl"))
             if resource:
                 if writable:
@@ -345,6 +347,10 @@ class Connection:
                         if fid.snapshot is None:
                             fid.snapshot = await self.agent.result(s)
                         data = fid.snapshot
+                    elif name == "plumbing":
+                        if fid.snapshot is None:
+                            fid.snapshot = self.agent.plumbing_state(s).encode()
+                        data = fid.snapshot
                     elif name == "audio":
                         if fid.snapshot is None:
                             fid.snapshot = self.agent.audio_state(s).encode()
@@ -413,6 +419,11 @@ class Connection:
                 fid.snapshot = None
             elif fid.path[-1] == "request":
                 self.agent.stage(s, offset, data)
+            elif fid.path[-1] == "plumbing":
+                if offset != 0 or data not in (b"on", b"off", b"on\n", b"off\n"):
+                    raise ValueError("plumbing selection must be one on/off write at offset zero")
+                self.agent.select_plumbing(s, data.decode().strip())
+                fid.snapshot = None
             elif fid.path[-1] == "audio":
                 if offset != 0 or data not in (b"on", b"off", b"on\n", b"off\n"):
                     raise ValueError("audio selection must be one on/off write at offset zero")

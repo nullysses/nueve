@@ -46,6 +46,19 @@ class CodexTests(unittest.TestCase):
         self.fake = FakeCLI()
         self.addCleanup(self.fake.close)
 
+    def test_no_overall_deadline_keeps_one_shot_output_and_cleanup(self):
+        backend=self.fake.backend('sys.stdin.read(); time.sleep(.06); print("finished without deadline")',timeout=0)
+        self.assertEqual(backend.chat([{'role':'user','content':'work'}]).strip(),'finished without deadline')
+        self.assertIsNone(backend.capabilities()['limits']['timeout_seconds'])
+        json.dumps(backend.capabilities(),allow_nan=False)
+
+    def test_output_remains_bounded_without_overall_deadline(self):
+        backend=self.fake.backend('sys.stdin.read(); print("x"*1024,flush=True); time.sleep(30)',timeout=0,max_stdout=64)
+        before=time.monotonic()
+        with self.assertRaisesRegex(RuntimeError,'stdout'):
+            backend.chat([{'role':'user','content':'work'}])
+        self.assertLess(time.monotonic()-before,3)
+
     def assert_reaped(self, *pids):
         for pid in pids:
             with self.subTest(pid=pid):
