@@ -1,11 +1,15 @@
 #!/bin/rc
-# Run in the rio window where the conversation should appear.
+# Build and launch a native Gerard desktop; use here to occupy this window.
 # Debian: python3 -m agentfs
 address=tcp!10.0.2.2!5640
 if(~ $#* 1 2)
 	address=$1
 if(! ~ $#* 0 1 2){
-	echo 'usage: rc chat.rc [tcp!host!port] [console]'
+	echo 'usage: rc chat.rc [tcp!host!port] [console|here]'
+	exit usage
+}
+if(~ $#* 2 && ! ~ $2 console here){
+	echo 'usage: rc chat.rc [tcp!host!port] [console|here]'
 	exit usage
 }
 rfork ne
@@ -49,5 +53,7 @@ if(! ~ $status '')
 	exit $status
 if(~ $#* 2 && ~ $2 console)
 	./gerard -c
-if not
+if not if(~ $#* 2 && ~ $2 here)
 	./gerard
+if not
+	window -m -dx 1000 -dy 720 ./gerard

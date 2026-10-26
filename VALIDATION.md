@@ -1169,3 +1169,68 @@ The updated host on 5683 preserves existing 5681/5682 sessions. The native rebui
 human startup choice and actual DNS/connection checks are pending the operator's
 new-client launch; no live networking success is claimed from metadata or mocks.
 No additional paid/model inference was needed for networking tests. No commit.
+
+## Gerard native desktop and left chat panel (2026-10-25)
+
+Implemented native `window -m` launch, rio occupying its invoking window, and
+separate labeled input/response windows **inside** that actual rio. The `here`
+option uses the current terminal; `console` omits the graphical viewer. A launch
+controller waits for the chat child and exact rio lifetime; startup failure has
+bounded cleanup of only this owned desktop. Default UI is two chat windows,
+stacked in the left third, with right-side space for applications. This is not
+pane embedding, a new window manager, persistent tiling or an exclusive area.
+Human shells remain available through rio's New menu.
+
+Automated: **188 tests passed**, no skips, in 16.346 seconds using
+`python3 -m unittest discover -s tests -v`; `git diff --check` passed. New portable
+C coverage exercises actual initial rectangle calculation, nonoverlap, the
+one-third width and native minimum width; Markdown regressions cover ordinary
+multiline prose, sentence/hard-break spacing, list wrapping eligibility,
+alignment-detected drawings, exact code/ASCII spacing, UTF-8 and raw retention.
+Existing protocol, backend switching, network choice, web/source provenance,
+namespace protection, job accounting, response state and animation tests pass.
+These automated checks do not establish graphical appearance by themselves.
+
+Live: the operator built/launched the native client from an outer rio shell on
+the isolated current-code host5684, confirmed both chat windows inside its rio,
+requested the left-third layout, then reported it worked but prose did not wrap.
+Independent 9P/guest execution identified actual service `/srv/rio.glenda.48752`
+and labeled windows1/input and2/responses. Existing windows were resized only
+once known: input succeeded, response failed because it was not current. After
+checking the installed source/readback, only response was selected/resized and
+focus restored to input. No keyboard injection, transcript input, unrelated window
+replacement or unverified “success” was used. Full error/readback details are in
+LESSONS.md; the first compound command's final success did not erase its error.
+
+The wrapping root cause was parser-wide promotion of adjacent prose lines into
+preformatted blocks. It now soft-wraps ordinary prose/list rows to the current
+width while preserving source hard lines. True code/diagram/raw rows retain fixed
+spacing and horizontal scrolling. A comparison on the existing 603-byte completed
+answer changed four wrongly preformatted lines into wrappable text without
+changing raw response bytes or running inference. Art recognition remains a
+conservative heuristic; explicit fences are preferred for ambiguous material.
+
+After an actual outer-shell rebuild, the user explicitly confirmed **“Layout and
+prose wrapping work.”** Host discovery independently found conversation1 closed,
+conversation2 ready, networking on, workspace **93797df989fdbb438b8be621b7d20bdf**,
+actual inner **/srv/rio.glenda.49045**, parent container22. The newly created
+windows were already x=36..353, input y=532..764/current, response y=60..524,
+without post-start resize commands. Native state was `2 done`, confirming repeated
+completed turns. Labels and geometry came from its own native window filesystem;
+UI appearance came from the user's separate confirmation.
+
+Final C sources were installed/read back through verified GuestFiles and compiled
+with actual 9front `6c`; the outer launcher performed the complete native link
+for the user's rebuild. The final additional two-space-column heuristic is
+covered by portable tests; no additional visual claim is made for every possible
+unfenced diagram. No new paid/live Codex inference or broad live backend-switch,
+forced startup-failure, or `here`-mode lifecycle test was performed. No unrelated
+server, mount, export or desktop was stopped. Existing bounds and permissions
+remain. Host-side placement guidance changes require a fresh host process; served
+native files were rebuilt from the existing host's unchanged asset manifest.
+No commit or push requested.
+
+Networking follow-up: after the prior committed networking option, the user had
+reported “its working.” That is user-confirmed live operation, separately from
+this record's metadata (`networking on`); no independent DNS/TLS packet check is
+claimed by that earlier confirmation.

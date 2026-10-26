@@ -1270,3 +1270,120 @@ operator was asked to run `srv -n tcp!10.0.2.2!5683 gerard-network /n/gerard-net
 and `rc /n/gerard-network/chat.rc tcp!10.0.2.2!5683`, select on, and leave it idle
 for independent filesystem-driven DNS/connection checks. Until those checks
 complete, selected-on metadata and compilation are not live network evidence.
+
+## 2026-10-25: one native Gerard desktop, left chat panel and prose wrapping
+
+### Requested composition and native mechanism
+
+The user confirmed one rio desktop containing input, responses and applications,
+then requested both chat windows stacked in the left third so the right two
+thirds remain free. Use ordinary native windows, not embedded panels or a new
+window manager. The executable lets rio take its invoking terminal, like other
+9front graphical programs. `guest/chat.rc` uses fixed native
+`window -m -dx 1000 -dy 720 ./gerard` for a clean new container; its `here`
+argument uses the current terminal instead. `console` remains the no-viewer path.
+
+`workspace.c` now records that actual invoking window instead of creating another
+container. After the new actual rio service is ready, `workspace-client.c` forks
+one chat child into an inner input window, reopens stdio, and retains the same
+conversation. The response viewer opens a separately labeled inner window.
+Initial geometry comes from one bounded `/dev/wctl` snapshot. The launch
+controller waits for chat, closes its conversation on exit, then waits for the
+exact rio service to disappear, keeping a shell prompt from drawing over rio.
+Input startup has a bounded acknowledgment and no retry; failed startup closes
+only its just-created rio. Human rio remains after chat quits. Additional human
+shells use rio's New menu; no extra shell is automatically opened behind the UI.
+
+References: installed rio(1)/rio(4), `/rc/bin/window`, and rio's `wctl.c`,
+`fsys.c`, `xfid.c` and `rio.c`, previously copied into
+`/tmp/gerard-workspace-sources/installed_*`. The separate inspection mount was
+hung up during this run; do not restart the working workspace bridge merely to
+repair that optional export. The verified writable guest mount remained usable.
+Actual build/startup was subsequently confirmed by the operator. Native source
+`wctl.c:goodrect` requires width >=100, so a one-third panel needs container
+width >=348 after margins; the pure placement function rejects smaller geometry.
+
+### Live geometry checks and the current-window rule
+
+The first native build on host test port5684 produced actual inner service
+`/srv/rio.glenda.48752`, workspace c6cf06cc…, container21 in its parent rio.
+The user reported both input and responses inside it (“yes, very nice”).
+Independent guest filesystem reads identified window1 `Gerard — input` and
+window2 `Gerard — responses`, with no automatic third shell.
+
+To read geometry, use **one bounded read**, not `cat wctl` (a second read waits
+for a state change). `/sys/man/1/read` was absent; the installed command was
+`/bin/read`, documented in `/sys/man/1/cat`:
+
+```rc
+for(w in /mnt/wsys/wsys/*/label) { echo $w; cat $w; echo }
+read -c 72 /mnt/wsys/wsys/1/wctl
+read -c 72 /mnt/wsys/wsys/2/wctl
+```
+
+A global `screen` header was unavailable in this rio instance; no display image
+or geometry was fabricated from that failed read. The actual initial window
+rectangles matched the 1000x720 startup calculation. Input was current; resizing
+it succeeded. Resizing the noncurrent response returned **window not current**.
+A later successful read had masked that earlier error in the compound rc exit
+status. Inspect stderr and each effect, not just the last command's status.
+Installed `wctl.c:wctlcmd` explicitly requires the window to be current to resize.
+Only the unchanged response operation was repaired, without repeating input:
+
+```rc
+echo 'current -id 2' > /mnt/wsys/wctl && echo 'resize -id 2 -r 8 8 325 472' > /mnt/wsys/wctl
+echo 'current -id 1' > /mnt/wsys/wctl
+read -c 72 /mnt/wsys/wsys/1/wctl
+read -c 72 /mnt/wsys/wsys/2/wctl
+```
+
+Readback showed both windows x=36..353, with input y=532..764 and responses
+y=60..524; input remained current. This was native control, no keyboard injection
+or pixels. IDs are dated observations, not future cleanup/resize targets.
+
+### Wrapping failure and correction
+
+After the left panel worked, the user reported Ollama prose needed horizontal
+scrolling. This was backend-independent renderer behavior: `mdparse` promoted
+**every** adjacent group of prose lines to `MdPre`. The viewer correctly avoided
+wrapping preformatted rows, but that classification was wrong for paragraphs.
+
+Keep multiline prose/list rows wrappable and preserve their hard line breaks.
+Only real preformatting evidence spreads to adjacent diagram lines: fenced or
+indented code, tabs, internal column gaps, matching two-space columns, pipes,
+arrows and drawing punctuation. Ordinary double sentence spaces and trailing
+Markdown hard-break spaces do not force a paragraph into preformatted mode.
+Code/art remain fixed-width with horizontal scrolling; raw mode/response bytes
+and conversation history remain unchanged. Fences are the unambiguous choice
+for art or code; heuristics cannot identify every possible unfenced drawing.
+
+A read-only comparison on the user's completed 603-byte response found old
+parser kinds `{5:3, 4:4, 0:4}` versus corrected `{5:3, 0:8}`: four falsely
+preformatted rows became wrappable, without changing source bytes. No new model
+inference was run for this comparison. The initial diagnostic mistakenly tested
+status as starting with done; the protocol actually returned `3 done` (sequence
+then state). Correcting that check required no action retry.
+
+### Verification and applicability
+
+`python3 -m unittest discover -s tests -v` passed **188 tests**. Portable C tests
+compile the actual placement function, including the one-third/nonoverlap/native
+minimum checks, and exercise prose vs diagrams, UTF-8, hard breaks, raw retention,
+code/ASCII spacing and the existing animation/state suite. Actual 9front `6c`
+compiled final frontend/executor/viewer sources installed through pinned
+GuestFiles in `/usr/glenda/nueve/gerard-inner-build`.
+
+The operator rebuilt from the outer shell using
+`rc /n/gerard-inner/chat.rc tcp!10.0.2.2!5684`, then explicitly confirmed
+**“Layout and prose wrapping work.”** Independent checks found old conversation1
+closed and new conversation2 ready in `/srv/rio.glenda.49045`, workspace93797df9…,
+container22, networking on. Its startup window1/input and window2/responses had
+the same left-third rectangles above, without any new resize commands. The
+same native query worked after repeated completed turns. This confirms startup
+placement rather than merely reusing the manually resized first instance.
+
+Apply these lessons to native UI composition and readable prose: keep the shell
+and input lifecycle distinct from rio drawing, inspect actual window identities,
+respect current-window control rules, and distinguish classification bugs from
+backend permissions. This is initial placement, not enforced reserved space or
+persistent tiling; native application placement remains under rio/user control.

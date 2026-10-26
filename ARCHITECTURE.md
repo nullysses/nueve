@@ -8,14 +8,29 @@ Standalone execution is opt-in; `tools.session` selects bounded by default and
 supports full or the legacy no-workspace path. This deliberately supersedes the
 old blanket prohibition on guest execution. It never grants Debian execution.
 
-`guest/workspace-client.c` starts a new native window running nested rio, waits
-for actual initialization, then sets the front-end's private `wsys` to the
-**new rio's actual `/srv/rio.USER.PID`**. Input remains in the original console;
-the existing Markdown viewer and legacy window executor use the new service.
-The prototype coordinates windows; it does not embed rio in a Gerard pane.
-`chat.rc` uses a private namespace/environment and builds the standalone native
-executor. `client.c` also isolates its environment so its wsys change does not
-alter the invoking shell.
+`guest/chat.rc` builds and launches the executable with native `window -m`.
+The `here` option lets the executable occupy the current terminal. Rio takes
+that invoking window; `guest/workspace.c` does not allocate a second container.
+The actual nested `/srv/rio.USER.PID` is established as before.
+
+`guest/workspace-client.c` then forks one chat child into a native inner console,
+reopening its stdio and retaining the same conversation ID and namespace mount.
+The existing response viewer opens a separate inner window. Startup rectangles
+stack them in the left third and leave the right two thirds for applications; this is initial native placement, not pane
+embedding or a tiling manager. Input receives focus after response startup.
+The human uses rio's New menu for additional shells rather than receiving an
+extra automatic terminal behind the chat UI. Both backends launch apps in the
+same inner service, normally through native `window PROGRAM` rc commands.
+
+A launch controller stays in the container, waits for the chat child, closes its
+conversation when it dies, then remains until the exact rio service disappears.
+This prevents the calling shell from drawing over a still-running desktop.
+Quitting/closing input leaves human rio alive; closing the desktop restores the
+calling terminal in `here` mode. The response viewer still has independent close
+and raw-console fallback behavior. Input startup uses a bounded acknowledgment;
+failed startup closes only this conversation and its just-created rio, with no
+retry or replacement. The native client’s environment/namespace stays private
+from the calling shell. No backend protocol or authority is changed.
 
 Rio launches `/bin/rc` for human/new-window processes. Only in this rio's private
 namespace, that path binds a trusted native rc gate. The gate invokes the saved
@@ -151,7 +166,7 @@ Gerard's supported Markdown subset, preserving literal code/ASCII in fences and
 honoring explicit plain/exact output requests. This changes prompt guidance only;
 the same renderer consumes either backend's unchanged response bytes.
 
-Input stays in the original console; a focused native response surface is an
+Input stays in the native input console; a focused native response surface is an
 incremental companion, not a new conversation protocol or full workspace. The
 surface forks **after** the namespace-local window executor and creates its own
 window with libdraw `newwindow`/`initdraw`. Thus drawing/keyboard events affect
@@ -171,7 +186,10 @@ Drawing can fail/close independently, with raw console compatibility. The parent
 cleans up its response-view process group; the view also checks parent liveness.
 
 The display parser preserves code/indented/multiline spacing and uses a fixed
-font. Prose may soft-wrap; preformatted rows pan horizontally. Inline markup is
+font. Prose and list rows soft-wrap to the current panel width, including ordinary
+multiline paragraphs; code and alignment-detected art pan horizontally. Adjacent
+prose lines alone are not preformatting evidence. Raw response bytes remain
+unchanged, with literal raw mode retaining fixed rows. Inline markup is
 styled locally, HTML remains literal, link destinations stay visible and inert.
 Copy writes raw bytes to snarf; no generated command is executed. Known runtime
 and source-attribution envelopes receive separate amber presentation. These

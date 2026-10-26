@@ -16,10 +16,14 @@ The original transcript-polling `agent9.py` is unchanged. See
 
 ## Gerard’s native workspace (coordinated-window prototype)
 
-Gerard can now start a separately identified **nested rio**. Its response viewer
-and a human shell live there; questions still go in the original input console.
-This is a coordinated desktop/window prototype, **not** an embedded or reserved
-pane. Normal rio keyboard, mouse, scrolling and resizing remain native.
+Gerard can now start a separately identified **nested rio**. Its labeled **Gerard — input** console and **Gerard — responses** viewer
+live there alongside applications. Questions belong at `you>` in the input
+window. Create a human shell with rio’s normal **New** menu when needed.
+The launcher uses native `window -m` to create one container; rio takes that
+window rather than opening a second container. Input and responses are ordinary
+inner rio windows, initially stacked in the left third; the right two thirds
+remain free for applications. This is **not** an embedded
+or reserved-pane UI. Normal rio keyboard, mouse, scrolling and resizing remain native.
 
 The development launcher now selects a **bounded** guest namespace:
 
@@ -45,11 +49,30 @@ python3 -m agentfs --backend ollama --enable-backend codex --port 5645 \
   --resources-rio --policy experimental --budget-preset development
 ```
 
-Connect from a spare guest rio shell using `srv -n tcp!10.0.2.2!5645 nueve-client
-/n/nueve-client`, then `rc /n/nueve-client/chat.rc tcp!10.0.2.2!5645`. The launcher
-compiles the additional native executor; amd64/386 and the installed compiler,
-`rio`, `ramfs`, `srvfs`, `exportfs` and rc are required. Startup fails clearly
-rather than silently running commands in the outer desktop.
+Connect from a spare outer guest rio shell:
+
+```rc
+srv -n tcp!10.0.2.2!5645 nueve-client /n/nueve-client
+rc /n/nueve-client/chat.rc tcp!10.0.2.2!5645
+```
+
+The script builds and uses native `window -m` to launch one Gerard desktop,
+leaving the calling shell available. To let rio take the **current** terminal,
+append `here` to that second command. Use a window at least 348 by 240 pixels.
+The `console` compatibility argument omits the graphical response viewer.
+The native executable itself occupies its invoking window in workspace mode,
+so it can also be launched through ordinary `window` conventions.
+The installed compiler, `rio`, `ramfs`, `srvfs`, `exportfs` and rc are required.
+Build from the outer namespace, which contains link libraries; a bounded shell
+may have headers without `/amd64/lib`. Startup fails rather than silently using
+the wrong desktop.
+
+Quit chat with `/quit`; its human rio stays usable. Close that desktop through
+ordinary outer-rio controls when finished. In `here` mode the original shell
+resumes only after that rio closes. Closing the input window also closes the
+conversation and cleans owned jobs; closing only the response viewer keeps the
+existing console fallback. Initial placement is not persistent tiling: resize
+and move the native windows normally. No application-specific GUI tool is added.
 
 When opening a bounded workspace Gerard asks:
 
@@ -249,10 +272,10 @@ unexported rio window: the first guest bootstrap remains manual.
 ## Gerard response surface
 
 Gerard keeps questions and `/reset`, `/backends`, `/backend [NAME]`, `/quit` in
-its original rio **console** at `you>`. A second native libdraw window, labeled
+its **Gerard — input** console at `you>` inside the selected workspace. A second native libdraw window, labeled
 **Gerard — responses**, displays the latest answer. Type questions in the console,
-not in the response window. The inherited namespace of the separate native window
-executor stays attached to the original chat desktop; the display does not move it.
+not in the response window. The separate native window executor uses the same inner rio service; neither
+chat window is used as an application execution console.
 
 Both Codex and Qwen receive host instructions to use this Markdown subset when
 helpful, fence code/ASCII art, and honor explicit plain-text or exact-format
@@ -263,9 +286,11 @@ The response surface supports ATX headings (`#` through `######`), paragraphs,
 ordered/unordered lists, emphasis, inline code, backtick/tilde fenced code blocks,
 and Markdown links. Headings/bold use heavier strokes; emphasis is blue and
 underlined; inline code and preformatted blocks have a shaded background. All
-text uses a fixed font. Hard line breaks are retained; single-line prose wraps
-at character boundaries, while code, indented text, spacing-sensitive art and
-explicitly multiline text blocks scroll horizontally. Tabs in preformatted text
+text uses a fixed font. Ordinary prose and list items soft-wrap to the current
+panel width, retaining source hard line breaks. Code, indented text and detected
+spacing-sensitive art scroll horizontally. Merely having multiple lines does
+not make a paragraph preformatted. Tabs, column alignment and drawing punctuation
+help identify unfenced diagrams; fence art/code for an unambiguous choice. Tabs in preformatted text
 use eight-column stops. Put ASCII art/code in fences for unambiguous literal
 rendering: unsupported or ambiguous Markdown remains readable rather than being
 a complete CommonMark implementation. Nested inline styles and reference-style
@@ -275,7 +300,7 @@ Links display their label **and full destination**, and file references remain
 visible. This increment has no clickable lookup/plumbing or arbitrary text
 selection inside the drawn response: use Copy raw, the raw view, or open/cat its
 snapshot in a native editor/console for selection and saving. Rio's selection,
-scrolling and input in the original console are not rewritten by animation.
+scrolling and input in the native input console are not rewritten by animation.
 
 In the response window:
 

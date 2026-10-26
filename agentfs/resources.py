@@ -352,8 +352,10 @@ class ResourceTools:
                 "Installed programs, including graphical applications, may be run for the user's task within the selected namespace and runtime limits. "
                 "The legacy rio resource's new/cat restrictions apply only to that endpoint, not to workspace execution. "
                 "Use resource_write with the discovered workspace control path and a JSON message; workspace.run is not a tool name. "
-                'For example, command="window winwatch", mode="capture" executes that literal native launcher; '
-                'command="winwatch", mode="window" launches the program directly in a supervised native window. '
+                'For a new application window, prefer command="window winwatch", mode="capture" to use the native launcher; '
+                'command="winwatch", mode="window" is the alternative for a supervised program window. '
+                "Gerard's input and response windows start stacked in the left third; prefer free space on the right for applications using native window geometry, without moving the chat windows. "
+                "This is initial placement, not an enforced reserved pane. "
                 "Do not add an extra window launcher in window mode unless another window is intended. "
                 "A launcher exit does not establish the application's state; inspect available guest state before claiming it ran. "
                 "If program/device availability is uncertain, inspect or attempt it and report the actual error; do not invent an authorization restriction. "

@@ -32,9 +32,11 @@ before changing transport, backend, startup, or guest integration. Read
   and ASCII art without reflowing it. Honor user-requested plain/exact output.
   Formatting must never invent evidence or imply that displayed code executed.
 
-- Gerard questions/commands belong in its original console; its libdraw response
+- Gerard questions/commands belong in its labeled input console inside its rio; its libdraw response
   surface is a separate read-only viewer with shortcuts. Keep raw response bytes
   separate from rendering and animation; never alter host history to style text.
+- Keep prose/list rows wrappable in the narrow chat panel. Adjacent hard lines
+  alone are not preformatting evidence; preserve code/ASCII alignment and raw bytes.
 - Rebuild/relaunch the native client after parser/viewer changes. New served build
   assets also require a host process with the updated asset manifest. Verify
   drawn appearance/animation manually; protocol completion alone proves neither.
@@ -102,6 +104,9 @@ before changing transport, backend, startup, or guest integration. Read
   including private destinations; host web-tool filters apply only to those tools.
 - Do not proxy `/net/tls` fd commands through exportfs: descriptor numbers belong
   to the caller. Use the native TLS binding; keep all other namespace boundaries.
+- Launch a clean desktop with the native window command; rio takes that invoking
+  window. Keep chat input and responses in separate inner windows. The launch
+  controller waits for rio so the caller cannot draw a shell prompt over it.
 - Resolve the actual new nested rio service from readiness. The prototype uses
   coordinated native windows, not embedded panes. Do not reuse historical IDs.
 - Bounded means cropped filesystem exports and masked raw drivers, not hostile

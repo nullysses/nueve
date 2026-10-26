@@ -69,7 +69,7 @@ paintstatus(void)
  else if(feedback[0]) snprint(buf,sizeof buf,"%s",feedback);
  else snprint(buf,sizeof buf,"%s   %s   %d/%d", view.state, literal?"Raw":"Markdown", top+1,total);
  string(screen,addpt(header.min,Pt(8,3)),ink,ZP,fixed,buf);
- string(screen,addpt(header.min,Pt(8,lh+3)),muted,ZP,fixed,"Questions: use the console at you> (this window displays responses).");
+ string(screen,addpt(header.min,Pt(8,lh+3)),muted,ZP,fixed,"Questions: type at you> in Gerard — input.");
  flushimage(display,1);
 }
 
@@ -209,10 +209,13 @@ responseviewer(char *dir, char *root, char *id, int ready, int parent)
 {
  Event e;
  ulong timer,kind;
- int page;
+ int page, opened;
+ char *spec;
  directory=dir;mountroot=root;conversation=id;parentpid=parent;loaded=-1;viewinit(&view);
  alarm(0);
- if(newwindow("-dx 860 -dy 620")<0 || initdraw(nil,nil,"Gerard — responses")<0){
+ spec=getenv("GERARD_RESPONSE_SPEC");
+ opened=newwindow(spec?spec:"-dx 860 -dy 620");free(spec);
+ if(opened<0 || initdraw(nil,nil,"Gerard — responses")<0){
   write(ready,"0",1);close(ready);exits("draw");
  }
  /* A known fixed font, never a proportional environment-selected font. */

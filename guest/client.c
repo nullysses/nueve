@@ -132,7 +132,7 @@ main(int argc, char **argv)
 {
 	Biobuf input;
 	char *line, buf[4096], error[ERRMAX];
-	int console;
+	int console, workspace;
 	int fd, n, length, off, wrote;
 
 	if(rfork(RFENVG)<0)
@@ -162,13 +162,31 @@ main(int argc, char **argv)
 		alarm(5000);
 		control("close");exits("network selection failed");
 	}
-	if(startworkspace()<0){
+	workspace=startworkspace();
+	if(workspace<0){
 		control("close");
 		exits("workspace startup failed; no outer-desktop fallback");
+	}
+	if(workspace>0){
+		Bterm(&input); /* discard the old console before moving into inner rio */
+		if(enterworkspace()<0){
+			rerrstr(error,sizeof error);
+			alarm(5000);control("close");stopworkspace();
+			sysfatal("Gerard input startup: %s",error);
+		}
+		Binit(&input,0,OREAD);
+		print("Gerard input — conversation %s\n",id);
+		print("/reset /backends /backend [NAME] /network /quit\n");
+		showbackend();
+		print("Guest networking: ");showfile("network",0);
 	}
 	startwindows();
 	if(!console)
 		surfacestartup(root, id);
+	if(workspace>0){
+		fd=open("/dev/wctl",OWRITE);
+		if(fd>=0){write(fd,"current",7);close(fd);}
+	}
 	alarm(0);
 	for(;;){
 		print("you> ");

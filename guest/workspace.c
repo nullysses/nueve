@@ -527,8 +527,8 @@ initialize(char *agentroot, char *session)
  if(cfg.version>=2)snprint(detail,sizeof detail,"%s %d %s %d",cfg.profile,atoi(strrchr(cfg.wsys,'.')+1),cfg.wsys,container);
  else snprint(detail,sizeof detail,"%s %d %s",cfg.profile,atoi(strrchr(cfg.wsys,'.')+1),cfg.wsys);if(ack(cfg.identity,"ready",detail)<0)exits("workspace readiness rejected");
  path(readyfile,sizeof readyfile,"ready");writefile(readyfile,cfg.wsys);
- /* Use the native launcher. Every subsequent rio rc launch passes the rc gate. */
- fd=open("/dev/wctl",OWRITE);if(fd>=0){fprint(fd,"new -dx 650 -dy 420");close(fd);}
+ /* The frontend creates its input and response windows in this service.
+  * The human can create additional shells through rio's normal New menu. */
  keepproviders=1;executor();
 }
 
@@ -556,8 +556,8 @@ start(char *agentroot, char *session)
  snprint(init,sizeof init,"exec %s/gate init %s %s",cfg.base,agentroot,session);putenv("GERARD_INIT",init);
  pid=rfork(RFPROC|RFFDG|RFNAMEG|RFENVG|RFNOTEG|RFNOWAIT);
  if(pid==0){
-  snprint(file,sizeof file,"-pid %d -dx 1000 -dy 720",getpid());
-  if(newwindow(file)<0)fail("native workspace container");
+  /* Like any native graphical program, rio takes the invoking window.
+   * The shell launcher uses window -m when a fresh container is wanted. */
   if(readfile("/dev/winid",ready,sizeof ready)<=0)fail("container window identity");
   path(file,sizeof file,"container");writefile(file,ready);reopenconsole();
   path(file,sizeof file,"gate");if(bind(file,"/bin/rc",MREPL)<0)fail("private rio rc gate");

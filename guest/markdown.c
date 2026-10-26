@@ -65,6 +65,32 @@ inlinefmt(MdLine *l, const char *s, int prefix)
  l->text[n]=0;
 }
 
+/* Trailing Markdown hard-break spaces and double sentence spaces are prose.
+ * Internal column gaps, tabs and drawing punctuation remain preformatted. */
+static int
+aligned(const char *s)
+{
+ int i,n;
+ n=strlen(s);
+ while(n>0 && (s[n-1]==' ' || s[n-1]=='\r'))n--;
+ for(i=0;i+2<n;i++)if(s[i]==' ' && s[i+1]==' ' && s[i+2]==' ')return 1;
+ return 0;
+}
+
+/* Two-space columns in adjacent ASCII rows are stronger evidence of a
+ * diagram/table than ordinary double sentence spaces in one prose line. */
+static int
+samecolumns(const char *a, const char *b)
+{
+ int i,n,m;
+ n=strlen(a);m=strlen(b);if(m<n)n=m;
+ for(i=1;i+2<n;i++){
+  if(a[i]==' ' && a[i+1]==' ' && b[i]==' ' && b[i+1]==' '
+  && a[i-1]!=' ' && b[i-1]!=' ' && a[i+2]!=' ' && b[i+2]!=' ')return 1;
+ }
+ return 0;
+}
+
 void
 mdfree(MdDoc *doc)
 {
@@ -80,7 +106,7 @@ mdparse(const char *raw, MdDoc *doc, int literal)
 {
  const char *p, *end, *body;
  char *line, fence;
- int n, cap, nfence, indent, run, kind, i, heading, notice, attribution, prefix;
+ int n, cap, nfence, indent, run, kind, i, heading, notice, attribution, prefix, pre;
  MdLine *l;
  memset(doc, 0, sizeof *doc);
  cap=1;
@@ -120,7 +146,8 @@ mdparse(const char *raw, MdDoc *doc, int literal)
      i=indent; while(line[i]>='0' && line[i]<='9') i++;
      if(i>indent && (line[i]=='.' || line[i]==')') && line[i+1]==' '){kind=MdList;prefix=i+2;}
      /* Conservatively preserve spacing in un-fenced ASCII art. */
-     else if(strstr(line,"  ") || strchr(line,'\t') || strchr(line,'|') || (line[0] && strspn(line," /\\|_-=+*.^()[]<>~#:")==strlen(line))) kind=MdPre;
+     else if(aligned(line) || strchr(line,'\t') || strchr(line,'|') || strstr(line," -> ") || strstr(line," <- ") ||
+             (line[0] && strspn(line," /\\|_-=+*.^()[]<>~#:")==strlen(line))) kind=MdPre;
     }
    }
   }
@@ -135,13 +162,21 @@ mdparse(const char *raw, MdDoc *doc, int literal)
   if(!end) break;
   p=end+1;
  }while(*p);
- /* Preserve explicitly multiline text blocks, including unfenced diagrams.
-  * We never join hard lines. Single prose lines may soft-wrap in the viewer. */
+ /* Extend real preformatting evidence across adjacent diagram lines, not
+  * across every multiline paragraph. Hard lines and original bytes stay intact. */
  for(i=0; i<doc->count;){
-  run=i;
+  run=i;pre=0;
   while(run<doc->count && doc->lines[run].text[0] &&
-        (doc->lines[run].kind==MdText || doc->lines[run].kind==MdPre)) run++;
-  if(run-i>1){
+        strspn(doc->lines[run].text," \t\r")!=strlen(doc->lines[run].text) &&
+        (doc->lines[run].kind==MdText || doc->lines[run].kind==MdPre)){
+   if(doc->lines[run].kind==MdPre)pre=1;
+   run++;
+  }
+  if(!pre){
+   for(heading=i+1;heading<run;heading++)
+    if(samecolumns(doc->lines[heading-1].text,doc->lines[heading].text)){pre=1;break;}
+  }
+  if(pre && run-i>1){
    for(heading=i; heading<run; heading++) doc->lines[heading].kind=MdPre;
   }
   i=run>i ? run : i+1;

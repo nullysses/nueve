@@ -25,6 +25,36 @@ class View(ctypes.Structure):
     _fields_ = [('sequence', ctypes.c_int), ('phase', ctypes.c_int), ('pending', ctypes.c_int), ('state', ctypes.c_char * 16)]
 
 
+class WorkspaceLayoutTests(unittest.TestCase):
+    def test_actual_native_initial_window_geometry(self):
+        compiler=shutil.which('cc')
+        if not compiler:self.skipTest('host C compiler required')
+        with tempfile.TemporaryDirectory() as directory:
+            target=Path(directory)/'layout.so'
+            subprocess.run([compiler,'-shared','-fPIC','-Wall','-Wextra','-Werror',
+                '-DGERARD_LAYOUT_TEST',str(ROOT/'guest/workspace-client.c'),'-o',str(target)],
+                check=True,capture_output=True)
+            native=ctypes.CDLL(str(target));native.workspacebounds.argtypes=[ctypes.c_int,ctypes.c_int,ctypes.POINTER(ctypes.c_int)]
+            for width,height in ((348,240),(640,480),(1000,720),(1920,1080),(32768,32768)):
+                rects=(ctypes.c_int*8)()
+                self.assertEqual(native.workspacebounds(width,height,rects),0)
+                input_rect,response_rect=list(rects[:4]),list(rects[4:])
+                for x1,y1,x2,y2 in (input_rect,response_rect):
+                    self.assertGreaterEqual(x1,0);self.assertGreaterEqual(y1,0)
+                    self.assertGreaterEqual(x2-x1,100);self.assertLess(y1,y2)
+                    self.assertLessEqual(x2,width);self.assertLessEqual(y2,height)
+                self.assertEqual(input_rect[0],response_rect[0])
+                self.assertEqual(input_rect[2],width//3-8)
+                self.assertEqual(response_rect[2],width//3-8)
+                self.assertLessEqual(input_rect[2],width//3)
+                self.assertGreater(input_rect[1],response_rect[3])
+                self.assertGreaterEqual(input_rect[3]-input_rect[1],80)
+                self.assertGreaterEqual(response_rect[3]-response_rect[1],100)
+            for width,height in ((347,240),(348,239),(0,0),(-1,720),(2147483647,720)):
+                rects=(ctypes.c_int*8)()
+                self.assertEqual(native.workspacebounds(width,height,rects),-1)
+
+
 class GerardTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -84,6 +114,28 @@ class GerardTests(unittest.TestCase):
         unfenced = self.parse('   /\\\n  /  \\\n | x |\n +---+')
         self.assertEqual([x[0] for x in unfenced], ['   /\\', '  /  \\', ' | x |', ' +---+'])
         self.assertTrue(all(x[1] == 4 for x in unfenced))
+
+    def test_multiline_prose_and_lists_remain_wrappable(self):
+        text=('A long paragraph with café and 日本語 should wrap inside the narrow panel.\n'
+              'This is another ordinary line, not ASCII art.  Two spaces are prose.  \n'
+              'Third line keeps its hard break.\n\n'
+              '- A long list item stays wrappable, with **bold** and `inline code`.')
+        lines=self.parse(text)
+        self.assertEqual([line[1] for line in lines[:3]],[0,0,0])
+        self.assertEqual(lines[1][0],'This is another ordinary line, not ASCII art.  Two spaces are prose.  ')
+        self.assertEqual(lines[-1][1],2)
+        self.assertTrue(all(line[1]==4 for line in self.parse(text,True)))
+
+    def test_diagram_evidence_preserves_neighbors_without_spreading_to_prose(self):
+        diagram='Diagram title\nSource -> Destination\nDiagram footer'
+        lines=self.parse('Ordinary prose line.\nAnother prose line.\n  \n'+diagram)
+        self.assertEqual([line[1] for line in lines[:2]],[0,0])
+        self.assertTrue(all(line[1]==4 for line in lines[-3:]))
+        columns=self.parse('Heading\nleft     right\nFooter')
+        self.assertTrue(all(line[1]==4 for line in columns))
+        two_spaces=self.parse('a  b\nc  d')
+        self.assertEqual([line[1] for line in two_spaces],[4,4])
+        self.assertEqual([line[0] for line in two_spaces],['a  b','c  d'])
 
     def test_utf8_links_parentheses_and_file_references(self):
         lines = self.parse('## café 日本語\n[recipe](https://example.com/a_(b)?x=1&y=2#part).\n`/usr/glenda/nueve/a.txt`')

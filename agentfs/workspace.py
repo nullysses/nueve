@@ -73,7 +73,7 @@ class WorkspaceConfig:
                 'services': [{'source': p, 'path': d, 'access': a} for p, d, a in self.services],
                 'limits': {'command_bytes': 384, 'seconds': self.seconds,
                            'output_bytes_per_stream': self.output_bytes, 'global_jobs': self.max_jobs},
-                'graphics': 'coordinated nested-rio windows; shared draw device, not graphical isolation',
+                'graphics': 'native nested rio; input and responses initially stacked in left third, right two thirds available for applications; shared draw, not graphical isolation',
                 'capture': 'stdout/stderr are bounded UTF-8 text with replacement; window output goes to its native console',
                 'job_accounting': 'supervised rc note groups; native rio/daemon launches may outlive their launcher; not a whole-guest process quota',
                 'process_environment': 'fresh child namespace per command; files and selected rio persist, child cd/env/binds do not',
@@ -354,7 +354,7 @@ class WorkspaceResource:
                               'effect': 'Launch the program directly in a supervised interactive window'}],
                 'notes': 'The command field accepts general rc commands, not an enum of approved program names. Commands run in 9front, never Debian. Launch is not exit or verified effect. '
                          'Read status/result to inspect job IDs, stdout/stderr and exit status; use commands to read back effects. '
-                         'Use window mode for graphical/interactive programs, capture mode for manuals and pipelines. '
+                         'For a separate application window use a native window PROGRAM command in capture mode. Capture also supports manuals and pipelines. Mode window is the supervised alternative; do not wrap it in another window command unless intended. '
                          'For interactive window programs report launch and leave them running; do not wait for the human to close them. '
                          'Cancellation/error never proves no file was written; effects can remain. Verify files by reading them back. '
                          'Status exposes a bounded latest-job output preview; use the JSON status operation for full configured output. '
