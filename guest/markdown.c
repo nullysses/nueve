@@ -106,14 +106,14 @@ mdparse(const char *raw, MdDoc *doc, int literal)
 {
  const char *p, *end, *body;
  char *line, fence;
- int n, cap, nfence, indent, run, kind, i, heading, notice, attribution, prefix, pre;
+ int n, cap, nfence, indent, run, kind, i, heading, notice, attribution, prefix, pre, runfence, rcid;
  MdLine *l;
  memset(doc, 0, sizeof *doc);
  cap=1;
  for(p=raw; *p; p++) if(*p=='\n') cap++;
  doc->lines=calloc(cap, sizeof(MdLine));
  if(doc->lines==0) return -1;
- fence=0; nfence=0; notice=0; attribution=0;
+ fence=0; nfence=0; notice=0; attribution=0; runfence=0;rcid=0;
  /* Only known host envelope forms are visually separated; not execution proof. */
  if(!literal && (!strncmp(raw,"[Nueve ",7) || !strncmp(raw,"Namespace runtime",17) || !strncmp(raw,"[Namespace runtime",18))
  && strstr(raw,"\n\nAssistant:\n")) notice=1;
@@ -131,12 +131,19 @@ mdparse(const char *raw, MdDoc *doc, int literal)
   else if(fence){
    run=0; while(line[run]==fence) run++;
    i=run; while(line[i]==' ' || line[i]=='\t' || line[i]=='\r') i++;
-   if(run>=nfence && !line[i]){fence=0; free(line); goto next;}
+   if(run>=nfence && !line[i]){fence=0;runfence=0; free(line); goto next;}
    kind=MdCode;
   }else{
    indent=0; while(line[indent]==' ' && indent<4) indent++;
    run=0; while(line[indent+run] && line[indent+run]==line[indent] && (line[indent]=='`' || line[indent]=='~')) run++;
-   if(indent<=3 && run>=3){fence=line[indent];nfence=run;free(line);goto next;}
+   if(indent<=3 && run>=3){
+    fence=line[indent];nfence=run;
+    /* Only explicitly labeled rc blocks receive a human-run control. */
+    runfence=fence=='`' && !strncmp(line+indent+run,"rc",2) &&
+             (line[indent+run+2]==' ' || line[indent+run+2]=='\t' || line[indent+run+2]=='\r' || line[indent+run+2]==0);
+    if(runfence)rcid++;
+    free(line);goto next;
+   }
    if(indent>=4 || line[0]=='\t') kind=MdPre;
    else{
     heading=0; while(line[heading]=='#' && heading<6) heading++;
@@ -151,7 +158,7 @@ mdparse(const char *raw, MdDoc *doc, int literal)
     }
    }
   }
-  l=&doc->lines[doc->count++]; l->kind=kind;
+  l=&doc->lines[doc->count++]; l->kind=kind; l->runnable=kind==MdCode && runfence; l->runid=l->runnable?rcid:0;
   /* Link display adds at most three bytes per Markdown link. */
   l->text=malloc(n*2+8); l->style=calloc(n*2+8,1);
   if(!l->text || !l->style){free(line);mdfree(doc);return -1;}

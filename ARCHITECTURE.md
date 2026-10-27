@@ -200,7 +200,10 @@ native window. The network/controller process remains separate, so inference
 cannot block keyboard, mouse, resize or the 450 ms working timer. The controller
 and renderer communicate through a local pipe with a four-byte big-endian length
 and at most 16384 input bytes (not newline-delimited: pasted newlines are kept).
-The pipe is only internal UI IPC; no 9P or guest execution protocol changed.
+Its high header bit distinguishes an explicit viewer action from composer text;
+payload bytes or pasted control characters cannot synthesize a Run/Window click.
+The action still travels through the existing 9P resource; no 9P or guest
+execution protocol changed.
 The renderer allows one outstanding submission and retains an editable next
 draft. Startup choices still occur in the launcher console before namespace
 construction. Neither backend gains a new execution/input-injection mechanism.
@@ -223,15 +226,41 @@ multiline paragraphs; code and alignment-detected art pan horizontally. Adjacent
 prose lines alone are not preformatting evidence. Raw response bytes remain
 unchanged, with literal raw mode retaining fixed rows. Inline markup is
 styled locally, HTML remains literal, link destinations stay visible and inert.
+
+Catalogued Unicode emoji are display-time substitutions only. `guest/emoji.c`
+matches exact supported sequences; `viewer.c` draws their private Noto glyph from
+the local 16 px `sequence.font`, falling back to a cached OpenMoji native mask.
+The original UTF-8 stays intact in response snapshots, conversation history,
+raw mode and copy-to-snarf. Inline-code and preformatted/code lines remain literal. A compact,
+read-only 9P build asset carries the catalog, masks, generated Noto font and
+license notices; `chat.rc` installs it under the dedicated guest workspace's
+`gerard-emoji-runtime` directory on first launch. Host prompt guidance allows
+ordinary Unicode emoji but never asks
+models to emit private-use glyph IDs.
 Independent question/assistant/notice sections are appended to bounded local
 scrollback with fresh parser state, so an unclosed code fence cannot style the
 next question. Original `response.N`, `question.N` and `notice.N` remain separate.
 Rendering evicts old local sections at about 2 MiB/65536 lines; it never edits
 host conversation history. A completed state is published after command capture
-closes. Copy writes the latest raw assistant bytes to snarf; no generated command is executed. Known runtime
-and source-attribution envelopes receive separate amber presentation. These
-unstructured labels are not authentication: execution truth still comes from
-host records and the guest's confirmed operation results, never the renderer.
+closes. Button-1 drag selects displayed line text; button 2 copies that selection
+to `/dev/snarf`, while Copy latest raw retains its exact-byte behavior. A fenced
+`rc` block carries parser metadata for its code region. The viewer adds explicit
+Run (capture) and Window controls; only a click on those controls emits a typed
+action frame distinct from composer text. The chat process sends one bounded
+JSON write through the existing per-conversation `resources/workspace/ctl` 9P
+resource, then reads its operation result. It uses the host-selected workspace
+deadline and the guest runtime's 384-byte command limit. Run/capture mode polls
+the runtime-issued job ID, then opens a native rio window containing bounded
+stdout/stderr/exit status; command output is not appended to chat history. The
+existing window creation helper confirms the displayed text before leaving the
+result window under human control. Window mode launches the command interactively
+and reports launch acknowledgment and job identity without claiming an effect,
+allowing the chat loop to continue while the guest process retains global
+capacity. Ctrl-C abandons the local wait, not the guest job.
+Neither mode changes raw assistant bytes, model history, or the legacy window
+protocol. Known runtime and source-attribution envelopes receive separate amber
+presentation. These unstructured labels are not authentication: execution truth
+still comes from host records and guest operation results, never the renderer.
 
 Additional read-only build assets use a separate QID range starting at 16, leaving
 existing assets and backend-discovery QIDs unchanged. Setup reuse validates all
@@ -383,6 +412,15 @@ limits. Metadata is snapshotted per open on first read. Existing qid assignments
 and request/response behavior remain intact; the new files use unused qid slots.
 The native client implements `/backends`, `/backend`, and `/backend NAME` through
 these files, displaying selection at startup and after switching.
+
+In the combined graphical client, a registered backend selection first reaches
+the authoritative host. If it is rejected specifically because conversation
+history exists, Gerard recognizes that host status and shows an input-capturing
+modal. Confirm queues the ordinary `/reset` and `/backend NAME` commands in order;
+cancel does not alter backend or host history. Unknown names and active/cleanup
+errors are not converted into reset prompts. The host continues to enforce the
+same idle/writer/history checks; the modal adds informed user consent, not a
+server-side bypass. Console compatibility retains explicit `/reset`.
 
 Selection is a synchronous event-loop state transition: validate the registered
 name and reject active inference/cleanup, an open request writer, staged bytes,
@@ -637,8 +675,10 @@ streaming, or packaging layer is added.
 `gerardsettings` runs a native libdraw/libevent dialog in its own child namespace
 and note group before workspace creation. It reads trusted `network`, `audio`,
 `plumbing`, `backend` and capability files. Only complete startup records permit
-checkboxes; apply writes exact on/off values before the existing configuration
-freeze. Cancel closes the unstarted conversation. Unknown writes are not retried.
+checkboxes. The bundled emoji renderer draws 🌐, 🔊 and 🔗 beside the textual
+network, audio and plumbing labels; the icons are presentation only. Apply writes
+exact on/off values before the existing configuration freeze. Cancel closes the
+unstarted conversation. Unknown writes are not retried.
 `/settings` opens a read-only current-workspace view. The dialog does not grant
 model tools access to startup policy or hot-enable frozen permissions. Backend and
 host deadline information are displayed; existing backend commands still apply.

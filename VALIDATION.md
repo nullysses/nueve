@@ -1397,3 +1397,92 @@ live PDFs/captures above were smaller. The 8 MiB bridge is tested but requires a
 coordinated host/bridge restart to activate in the main session. No live Codex
 image/artifact inference, remote inference or audible playback/recording was
 performed. New settings/device switches were not introduced by these features.
+## 2026-10-26: Gerard inline emoji and bundled Noto font
+
+Implemented display-only support for catalogued Unicode emoji. The supplied
+`gerard-emoji-1.0.tar.gz` kit was inspected for its sequence catalog, native
+OpenMoji masks, code license, artwork/Unicode attribution and documented font
+build process. Its README explicitly says Noto font files are not included. The
+pinned Noto Emoji source and OpenMoji SVG source were locally hash-checked
+against the kit lock file and used to generate a native Plan 9 16 px sequence
+font and matching 16 px k8 masks. The runtime bundle packages them with the
+exact catalog and font notices. Archive SHA256:
+`443f90ed9f8d264f59783177969a078102483c13b205e04f684a8620927f2fe0`.
+
+Checks performed: runtime archive passed `gzip -t`; its tar listing contains
+the `gerard-emoji/` root and required catalog/font/license paths; the 16 px
+sequence font exists (611 bytes), generated with 3,857 Noto glyph entries, and
+catalog/font data were compared byte-for-byte after conversion.
+`guest/chat.rc` installs it from a read-only 9P asset on launch; the native
+viewer substitutes only catalogued sequences while painting and retains source
+UTF-8 bytes. Inline code and preformatted blocks stay literal. Host prompt guidance now
+allows ordinary Unicode emoji, not private glyph IDs.
+
+An isolated updated Nueve host process was started on `127.0.0.1:5689` with
+the verified guest mount, Ollama `qwen3-vl:4b-instruct-q4_K_M` (from `ollama
+list`), Codex, bounded workspace and updated asset manifest. It logged
+`agent9 listening on 127.0.0.1:5689`; existing services were left untouched.
+The guest has not yet fetched the new asset, rebuilt Gerard, or displayed a
+sample. No live model inference was run. The existing automated suite was not
+run for this change; `git diff --check` passed.
+
+## 2026-10-26: Confirm before graphical backend reset
+
+The native response viewer now watches for the host's exact reset-required
+backend-selection error and presents a modal. Confirm queues the ordinary
+`/reset` then `/backend NAME` commands; Cancel leaves the selected backend and
+model context unchanged. Unknown backend, busy and other errors do not trigger
+the prompt. The host remains authoritative for the actual reset and switch.
+
+Source/documentation inspection only; `git diff --check` passed. The unit suite
+was not run. This client change has not yet been compiled by 9front or visually
+verified in rio. The updated source is served by the isolated test Nueve listener
+on port 5689; starting `chat.rc` there will rebuild the native client. No live
+backend switch was performed.
+
+## 2026-10-26: Selectable Gerard history and explicit command controls
+
+Implemented source changes for button-1 drag selection, button-2 copy-to-snarf,
+and Run/Window controls on explicitly tagged rc fences. Both controls use the
+existing workspace 9P resource; capture mode polls bounded guest results, while
+Window mode reports only launch acknowledgment and leaves the process under rio
+control. The internal UI frame has a distinct action bit so pasted chat text
+cannot masquerade as a click.
+
+`git diff --check` passed. I found the host session lock held; `tools.session`
+reported that a Nueve launcher is already running. A read-only 9P connection to
+the active host listener on 5645 confirmed that its `viewer.c` and `client.c`
+assets match this working tree. The existing conversation reported guest
+workspace execution disabled. The rio desktop was not visible to the available
+UI tool, so no 9front compile, guest interaction, or visual selection/action
+check was performed. The automated suite was not run. The sources are available
+from the active 9P listener; rebuild Gerard from a guest rio shell before
+treating the controls as live-verified.
+### Startup permission selector emoji — 2026-10-26
+
+Added the bundled 🌐 networking, 🔊 audio and 🔗 plumbing icons to the native
+settings selector. Each remains paired with its text label, and missing emoji
+assets fall back to the existing text-only selector. This change uses the local
+emoji catalog/font/masks and does not change the trusted setting values or
+startup permissions. Source inspection only; no guest compile or visual check
+has been performed for this revision.
+
+### Run-block output window — 2026-10-26
+
+Changed the native **Run** control to keep the bounded guest capture semantics,
+but display its confirmed stdout/stderr/state in a separate rio result window.
+The existing native window helper verifies the displayed text and leaves the
+window under human control. Captured command output is no longer appended to
+Gerard's chat history; **Window** remains the interactive launch action. Guest
+output control bytes are escaped before display. `git diff --check` passed. No
+guest rebuild, automated test run or live rio visual check was performed.
+
+### Startup setting write diagnostics — 2026-10-26
+
+After a reported generic “Settings write failed/unknown” message, the active
+5645 listener had no remaining conversation to inspect. A separate 5688 session
+was unrelated and recorded all three choices on. Updated the selector to name
+the specific permission and show the 9P error or short-write count; it still
+blocks further Apply attempts after an uncertain write. This is diagnostic
+improvement, not a confirmed repair of that lost attempt. No guest rebuild or
+live retry was performed.

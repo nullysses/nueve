@@ -6,20 +6,35 @@
 #include <keyboard.h>
 #include "markdown.h"
 #include "viewstate.h"
+#include "emoji.h"
 
-enum { Maxresponse=262144 };
+enum { Maxresponse=262144, EmojiPixels=16, EmojiCacheSize=128, MaxGuestCommand=384, MaxSelection=16384 };
 static char *directory, *mountroot, *conversation, *raw;
 static int rawbytes, parentpid;
 static MdDoc doc;
-static Image *ink, *blue, *muted, *shade, *noticebg;
+static Image *ink, *blue, *muted, *shade, *noticebg, *selectbg;
 static Font *fixed;
+static Font *emojifont;
+static Emojidb *emojidb;
+static char emojiroot[512];
+typedef struct EmojiImage EmojiImage;
+struct EmojiImage { Emoji *entry; Image *image; ulong used; };
+static EmojiImage emojiimages[EmojiCacheSize];
+static ulong emojiclock;
 static int top, horizontal, literal, loaded, total, lh, previousbuttons;
 static ViewState view;
 static char working[16];
 static vlong started;
 static char feedback[160];
+static int backendmodal;
+static char backendtarget[33];
+static Rectangle backendyes, backendno;
+static int selecting, selection, anchorline, anchoroff, endline, endoff;
+static int guestaction;
 static void toggleraw(void);
+static void sendrun(int, int);
 static void settingspaint(void);
+static int isbackendreset(char*, char*);
 static int settingsactive;
 static void
 settingsnote(void*, char *message)
@@ -35,6 +50,62 @@ typedef struct Row Row;
 struct Row { int line, begin, end; };
 static Row *rows;
 static int nrows;
+static int cell(char*, Rune*);
+static Emoji *matchemoji(MdLine*, int, int*);
+
+static int
+poscmp(int al, int ao, int bl, int bo)
+{
+	if(al!=bl)return al<bl?-1:1;
+	return ao<bo?-1:ao>bo?1:0;
+}
+
+static int
+selected(int line, int offset)
+{
+	int c;
+	if(!selection)return 0;
+	c=poscmp(anchorline,anchoroff,endline,endoff);
+	if(c<=0)return poscmp(line,offset,anchorline,anchoroff)>=0 && poscmp(line,offset,endline,endoff)<0;
+	return poscmp(line,offset,endline,endoff)>=0 && poscmp(line,offset,anchorline,anchoroff)<0;
+}
+
+static int
+textoffset(Row *row, int px)
+{
+	MdLine *l;
+	int j,n,x,step,k,eb,spaces;
+	Rune r;
+	Emoji *emoji;
+	l=&doc.lines[row->line];x=body.min.x;
+	if(l->kind==MdCode || l->kind==MdPre)x-=horizontal*stringwidth(fixed," ");
+	k=0;
+	for(j=row->begin;j<row->end;j+=n){
+		emoji=matchemoji(l,j,&eb);
+		if(emoji){n=eb;step=EmojiPixels;k++;}
+		else{
+			n=cell(l->text+j,&r);
+			if(r=='\t'){spaces=8-(k%8);step=spaces*stringwidth(fixed," ");if(px<x+step/2)return j;x+=step;k+=spaces;continue;}
+			step=runestringnwidth(fixed,&r,1);k++;
+		}
+		if(px<x+step/2)return j;
+		x+=step;
+	}
+	return row->end;
+}
+
+static void
+selectpoint(Point p, int start)
+{
+	int index;
+	Row *row;
+	if(!ptinrect(p,body) || lh<1)return;
+	index=top+(p.y-body.min.y)/lh;
+	if(index<0 || index>=nrows)return;
+	row=&rows[index];if(row->line<0)return;
+	if(start){anchorline=row->line;anchoroff=textoffset(row,p.x);endline=anchorline;endoff=anchoroff;selecting=1;selection=0;}
+	else if(selecting){endline=row->line;endoff=textoffset(row,p.x);selection=poscmp(anchorline,anchoroff,endline,endoff)!=0;}
+}
 
 static int
 cell(char *s, Rune *r)
@@ -44,22 +115,106 @@ cell(char *s, Rune *r)
  return n>0 ? n : 1;
 }
 
+/* Only catalogued emoji become artwork. Code and preformatted rows remain
+ * literal, and the source response buffer is never changed. */
+static Emoji*
+matchemoji(MdLine *line, int offset, int *nbytes)
+{
+	*nbytes=0;
+	if(emojidb==nil || line->kind==MdCode || line->kind==MdPre || line->kind==MdNotice ||
+	   (line->style!=nil && (line->style[offset]&MdMono)))
+		return nil;
+	return emojimatch(emojidb,line->text+offset,nbytes);
+}
+
+static Image*
+emojiimage(Emoji *entry)
+{
+	char *path;
+	int i,slot,fd;
+	ulong oldest;
+	Image *image;
+	for(i=0;i<EmojiCacheSize;i++)
+		if(emojiimages[i].entry==entry){emojiimages[i].used=++emojiclock;return emojiimages[i].image;}
+	slot=0;oldest=~0UL;
+	for(i=0;i<EmojiCacheSize;i++){
+		if(emojiimages[i].entry==nil){slot=i;oldest=0;break;}
+		if(emojiimages[i].used<oldest){oldest=emojiimages[i].used;slot=i;}
+	}
+	if(emojiimages[slot].image!=nil)freeimage(emojiimages[slot].image);
+	emojiimages[slot].entry=entry;emojiimages[slot].image=nil;emojiimages[slot].used=++emojiclock;
+	path=emojiiconpath(emojiroot,entry,EmojiPixels,8);
+	if(path==nil)return nil;
+	fd=open(path,OREAD);free(path);
+	if(fd<0)return nil;
+	image=readimage(display,fd,0);close(fd);
+	if(image!=nil && (Dx(image->r)!=EmojiPixels || Dy(image->r)!=EmojiPixels)){freeimage(image);image=nil;}
+	emojiimages[slot].image=image;
+	return image;
+}
+
+static void
+emojiinit(char *root, char *id)
+{
+	char file[600], config[4096], fontpath[600], *fields[8];
+	int fd,n;
+	if(emojidb!=nil)
+		return;
+	strecpy(emojiroot,emojiroot+sizeof emojiroot,"/usr/glenda/nueve/gerard-emoji-runtime/gerard-emoji");
+	snprint(file,sizeof file,"%s/%s/workspace-config",root,id);
+	fd=open(file,OREAD);
+	if(fd>=0){
+		n=readn(fd,config,sizeof config-1);close(fd);
+		if(n>0){
+			config[n]=0;
+			if(tokenize(config,fields,nelem(fields))>=4 && fields[3][0]=='/')
+				snprint(emojiroot,sizeof emojiroot,"%s/gerard-emoji-runtime/gerard-emoji",fields[3]);
+		}
+	}
+	emojidb=emojiopen(emojiroot);
+	if(emojidb==nil)return; /* Work normally when the data kit is not installed. */
+	snprint(fontpath,sizeof fontpath,"%s/fonts/16/sequence.font",emojiroot);
+	emojifont=openfont(display,fontpath);
+}
+
+static void
+emojifree(void)
+{
+	int i;
+	for(i=0;i<EmojiCacheSize;i++)if(emojiimages[i].image!=nil){freeimage(emojiimages[i].image);emojiimages[i].image=nil;}
+	if(emojifont!=nil){freefont(emojifont);emojifont=nil;}
+	if(emojidb!=nil){emojiclose(emojidb);emojidb=nil;}
+}
+
 static void
 layout(void)
 {
- int i, j, begin, x, width, n, step, cap;
+	int i, j, begin, x, width, n, step, cap, emojiBytes;
  Rune r;
  MdLine *l;
- cap=2;for(i=0;i<doc.count;i++)cap+=strlen(doc.lines[i].text)+1;
+	Emoji *emoji;
+	cap=2;for(i=0;i<doc.count;i++)cap+=strlen(doc.lines[i].text)+2;
  free(rows); rows=malloc(cap*sizeof(Row)); nrows=0;
  if(rows==nil) sysfatal("Gerard rows: out of memory");
  width=Dx(body)-20;
  if(width<40) width=40;
  for(i=0;i<doc.count;i++){
-  l=&doc.lines[i]; begin=0; x=0;
+  l=&doc.lines[i];
+  if(l->runnable && (i==0 || !doc.lines[i-1].runnable || doc.lines[i-1].runid!=l->runid)){
+   rows[nrows].line=-1;rows[nrows].begin=i;rows[nrows].end=l->runid;nrows++;
+  }
+  begin=0; x=0;
   for(j=0;l->text[j];j+=n){
-   n=cell(l->text+j,&r);
-   step=r=='\t' ? (8-(x/stringwidth(fixed," "))%8)*stringwidth(fixed," ") : runestringnwidth(fixed,&r,1);
+			emoji=matchemoji(l,j,&emojiBytes);
+			if(emoji!=nil){
+				n=emojiBytes;
+				if((emojifont!=nil && emoji->glyph!=0) || emojiimage(emoji)!=nil)step=EmojiPixels;
+				else step=stringwidth(fixed,emoji->utf8);
+			}
+			else{
+				n=cell(l->text+j,&r);
+				step=r=='\t' ? (8-(x/stringwidth(fixed," "))%8)*stringwidth(fixed," ") : runestringnwidth(fixed,&r,1);
+			}
    if(l->kind!=MdCode && l->kind!=MdPre && x+step>width && j>begin){
     rows[nrows].line=i; rows[nrows].begin=begin; rows[nrows++].end=j; begin=j; x=0;
    }
@@ -78,7 +233,8 @@ paintstatus(void)
  draw(screen,header,shade,nil,ZP);
  if(view.pending){
   elapsed=(nsec()-started)/1000000000;
-  snprint(buf,sizeof buf,"%s  %ldm%02lds  Ctrl-C: abandon",working,elapsed/60,elapsed%60);
+  if(guestaction)snprint(buf,sizeof buf,"%s  %ldm%02lds  Ctrl-C hides wait; job continues",working,elapsed/60,elapsed%60);
+  else snprint(buf,sizeof buf,"%s  %ldm%02lds  Ctrl-C: abandon",working,elapsed/60,elapsed%60);
  }
  else if(feedback[0]) snprint(buf,sizeof buf,"%s",feedback);
  else snprint(buf,sizeof buf,"%s   %s   %d/%d", view.state, literal?"Raw":"Markdown", top+1,total);
@@ -87,14 +243,41 @@ paintstatus(void)
  flushimage(display,1);
 }
 
+/* Capture all keyboard input until the user explicitly keeps or clears the
+ * model context. This is a modal confirmation, not a model-visible request. */
+static void
+paintbackendmodal(void)
+{
+	int width,height,x,y;
+	width=Dx(screen->r)-20;if(width>520)width=520;if(width<200)width=200;
+	height=6*lh+18;if(height>Dy(screen->r)-8)height=Dy(screen->r)-8;
+	x=screen->r.min.x+(Dx(screen->r)-width)/2;
+	y=screen->r.min.y+(Dy(screen->r)-height)/2;
+	draw(screen,Rect(x,y,x+width,y+height),noticebg,nil,ZP);
+	string(screen,Pt(x+10,y+6),ink,ZP,fixed,"Switch backend?");
+	string(screen,Pt(x+10,y+6+lh),ink,ZP,fixed,"Switch to backend:");
+	string(screen,Pt(x+10,y+6+2*lh),ink,ZP,fixed,backendtarget);
+	string(screen,Pt(x+10,y+6+3*lh),ink,ZP,fixed,"This clears Nueve model history.");
+	string(screen,Pt(x+10,y+6+4*lh),ink,ZP,fixed,"Visible scrollback remains.");
+	backendyes=Rect(x+8,y+height-lh-7,x+(width*2)/3,y+height-3);
+	backendno=Rect(backendyes.max.x+4,backendyes.min.y,x+width-8,backendyes.max.y);
+	draw(screen,backendyes,shade,nil,ZP);draw(screen,backendno,shade,nil,ZP);
+	string(screen,Pt(backendyes.min.x+4,backendyes.min.y+1),ink,ZP,fixed,"Enter: reset + switch");
+	string(screen,Pt(backendno.min.x+4,backendno.min.y+1),ink,ZP,fixed,"Esc: cancel");
+	flushimage(display,1);
+}
+
 static void
 paint(void)
 {
- int i,j,n,x,y,k,step;
+	int i,j,n,x,y,k,step,emojiBytes;
  Rune r;
  Row *row;
  MdLine *l;
  Image *color;
+	Image *mask;
+	Emoji *emoji;
+	Rune glyph[2];
  Rectangle clip;
  char buf[UTFmax+1];
  draw(screen,screen->r,display->white,nil,ZP);
@@ -107,21 +290,55 @@ paint(void)
  clip=screen->clipr; replclipr(screen,0,body);
  y=body.min.y;
  for(i=top;i<nrows && y+lh<=body.max.y;i++,y+=lh){
-  row=&rows[i]; l=&doc.lines[row->line];
+			row=&rows[i];
+			if(row->line<0){
+			 draw(screen,Rect(body.min.x,y,body.max.x,y+lh),noticebg,nil,ZP);
+				 string(screen,Pt(body.min.x+5,y+1),muted,ZP,fixed,"rc command:");
+			 {
+			  Rectangle b;int bytes;
+			  bytes=0;for(k=row->begin;k<doc.count && doc.lines[k].runnable && doc.lines[k].runid==row->end;k++)bytes+=strlen(doc.lines[k].text)+(k+1<doc.count && doc.lines[k+1].runnable && doc.lines[k+1].runid==row->end?1:0);
+				  b=Rect(body.max.x-116,y+1,body.max.x-62,y+lh-1);
+			  draw(screen,b,bytes<=MaxGuestCommand?blue:muted,nil,ZP);
+				  string(screen,Pt(b.min.x+5,b.min.y+1),display->white,ZP,fixed,bytes<=MaxGuestCommand?"Run":"Too long");
+				  b=Rect(body.max.x-56,y+1,body.max.x-4,y+lh-1);
+				  draw(screen,b,bytes<=MaxGuestCommand?blue:muted,nil,ZP);
+				  string(screen,Pt(b.min.x+4,b.min.y+1),display->white,ZP,fixed,"Window");
+			 }
+			 continue;
+			}
+			l=&doc.lines[row->line];
   if(l->kind==MdCode || l->kind==MdPre || l->kind==MdNotice)
    draw(screen,Rect(body.min.x,y,body.max.x,y+lh),l->kind==MdNotice?noticebg:shade,nil,ZP);
   x=body.min.x;
   if(l->kind==MdCode || l->kind==MdPre) x-=horizontal*stringwidth(fixed," ");
   k=0;
   for(j=row->begin;j<row->end;j+=n){
+		emoji=matchemoji(l,j,&emojiBytes);
+		if(emoji!=nil){
+			n=emojiBytes;step=EmojiPixels;
+			if(selected(row->line,j))draw(screen,Rect(x,y,x+step,y+lh),selectbg,nil,ZP);
+			if(emojifont!=nil && emoji->glyph!=0){
+				glyph[0]=emoji->glyph;glyph[1]=0;
+				runestring(screen,Pt(x,y+(lh-EmojiPixels)/2),ink,ZP,emojifont,glyph);
+			}else if((mask=emojiimage(emoji))!=nil){
+				draw(screen,Rect(x,y+(lh-EmojiPixels)/2,x+EmojiPixels,y+(lh+EmojiPixels)/2),ink,mask,mask->r.min);
+			}else{
+				step=stringwidth(fixed,emoji->utf8);
+				string(screen,Pt(x,y),ink,ZP,fixed,emoji->utf8);
+			}
+			x+=step;k++;continue;
+		}
    n=cell(l->text+j,&r);
    if(r=='\t'){
-    step=8-k%8; x+=step*stringwidth(fixed," "); k+=step; continue;
+    step=8-k%8;
+    if(selected(row->line,j))draw(screen,Rect(x,y,x+step*stringwidth(fixed," "),y+lh),selectbg,nil,ZP);
+    x+=step*stringwidth(fixed," "); k+=step; continue;
    }
    memcpy(buf,l->text+j,n);buf[n]=0;
    step=stringwidth(fixed,buf); k++;
    color=l->kind==MdNotice ? muted : (l->kind==MdHeading || (l->style[j]&(MdLink|MdItalic)))?blue:ink;
    if(l->style[j]&MdMono) draw(screen,Rect(x,y,x+step,y+lh),shade,nil,ZP);
+   if(selected(row->line,j))draw(screen,Rect(x,y,x+step,y+lh),selectbg,nil,ZP);
    if(x+step>=body.min.x && x<body.max.x){
     string(screen,Pt(x,y),color,ZP,fixed,buf);
     if(l->kind==MdHeading || (l->style[j]&MdBold)) string(screen,Pt(x+1,y),color,ZP,fixed,buf);
@@ -157,8 +374,9 @@ paint(void)
   }
   if(cx>=0 && cy>=composer.min.y+lh && cy+lh<composer.max.y)line(screen,Pt(cx,cy),Pt(cx,cy+lh-2),Endsquare,Endsquare,0,ink,ZP);
  }
- string(screen,addpt(composer.min,Pt(3,3*lh)),muted,ZP,fixed,"wheel: history  Ctrl-V: paste  button 2: actions");
+ string(screen,addpt(composer.min,Pt(3,3*lh)),muted,ZP,fixed,"wheel: history  drag button 1: select  button 2: actions");
  paintstatus();
+ if(backendmodal)paintbackendmodal();
 }
 
 void
@@ -192,7 +410,7 @@ appendtext(char *text, int plain, int kind)
  if(text==nil || !text[0])return;
  bytes=strlen(text);
  if(historybytes+bytes>2097152 || doc.count>65536){
-  mdfree(&doc);historybytes=0;top=0;
+  mdfree(&doc);historybytes=0;top=0;selection=selecting=0;
   mdappend(&doc,"Earlier local scrollback omitted (raw snapshots retained).",1,MdNotice);
  }
  if(mdappend(&doc,text,plain,kind)<0)sysfatal("Gerard history memory");
@@ -204,13 +422,17 @@ questiontext(int seq)
  char name[64],*s;
  if(questioned==seq || seq<=0)return;
  snprint(name,sizeof name,"question.%d",seq);s=readlocal(name,nil);
- if(s){appendtext("You",0,MdHeading);appendtext(s,1,MdText);free(s);questioned=seq;}
+ if(s){
+  guestaction=!strcmp(s,"Run clicked rc block in the selected 9front guest workspace.");
+  if(!guestaction){appendtext("You",0,MdHeading);appendtext(s,1,MdText);}
+  free(s);questioned=seq;
+ }
 }
 
 static void
 refresh(void)
 {
- char *s, name[64];
+	char *s, *question, *notice, name[64];
  int changed,seq;
  const char *label;
  snprint(name,sizeof name,"/proc/%d/status",parentpid);
@@ -223,10 +445,25 @@ refresh(void)
   if(literal)toggleraw();
   if(view.pending){strcpy(working,"Working.");started=nsec();questiontext(seq);}
   if(!view.pending && strcmp(view.state,"Idle") && loaded!=seq){
+   snprint(name,sizeof name,"question.%d",seq);question=readlocal(name,nil);
+   snprint(name,sizeof name,"notice.%d",seq);notice=readlocal(name,nil);
+   if(isbackendreset(question,notice)){
+    questiontext(seq);backendmodal=1;loaded=seq;
+    if(seq>=expected)sending=0;
+			if(question!=nil)free(question);
+			if(notice!=nil)free(notice);
+			layout();paint();return;
+   }
+		if(question!=nil)free(question);
+		if(notice!=nil)free(notice);
    questiontext(seq);
    snprint(name,sizeof name,"response.%d",seq);
    s=readlocal(name,&rawbytes);
    if(s){
+    /* The kit may have been installed after this client started. Retry once
+     * for a completed response, not on every animation/paint tick. */
+    emojiinit(mountroot,conversation);
+    if(emojifont!=nil && emojifont->height+3>lh)lh=emojifont->height+3;
     free(raw);raw=s;appendtext("Assistant",0,MdHeading);
     appendtext(raw,literal,-1);
    }
@@ -257,11 +494,63 @@ copyraw(void)
 }
 
 static void
+copyselection(void)
+{
+	char *buf;int i,a,b,n,used,lo,hi,fd;
+	if(!selection){strecpy(feedback,feedback+sizeof feedback,"Select chat text by dragging with button 1 first");paintstatus();return;}
+	buf=malloc(MaxSelection+1);if(buf==nil){strecpy(feedback,feedback+sizeof feedback,"Selection copy: out of memory");paintstatus();return;}
+	used=0;
+	if(poscmp(anchorline,anchoroff,endline,endoff)<=0){lo=anchorline;hi=endline;}else{lo=endline;hi=anchorline;}
+	for(i=lo;i<=hi && i<doc.count;i++){
+		if(poscmp(anchorline,anchoroff,endline,endoff)<=0){
+			a=i==anchorline?anchoroff:0;b=i==endline?endoff:strlen(doc.lines[i].text);
+		}else{
+			a=i==endline?endoff:0;b=i==anchorline?anchoroff:strlen(doc.lines[i].text);
+		}
+		if(a>b){n=a;a=b;b=n;}
+		if(a<0)a=0;if(b>(int)strlen(doc.lines[i].text))b=strlen(doc.lines[i].text);
+		n=b-a;if(n<0)n=0;
+		if(used+n+(i<hi?1:0)>MaxSelection){strecpy(feedback,feedback+sizeof feedback,"Selection exceeds 16384 bytes");free(buf);paintstatus();return;}
+		memcpy(buf+used,doc.lines[i].text+a,n);used+=n;
+		if(i<hi)buf[used++]='\n';
+	}
+	fd=open("/dev/snarf",OWRITE|OTRUNC);
+	if(fd>=0){n=write(fd,buf,used);close(fd);strecpy(feedback,feedback+sizeof feedback,n==used?"Selected chat text copied to snarf":"Copy failed");}
+	else strecpy(feedback,feedback+sizeof feedback,"Cannot open snarf");
+	free(buf);paintstatus();
+}
+
+/* The private viewer pipe distinguishes a deliberate button click from text
+ * submitted by a model or typed into the composer. */
+static void
+sendrun(int first, int graphical)
+{
+	uchar *packet;char command[MaxGuestCommand+1];int i,n,used,frame,wrote,runid;
+	if(sending || view.pending){strecpy(feedback,feedback+sizeof feedback,"Wait for the current operation before running this block");paintstatus();return;}
+	used=0;runid=first<doc.count?doc.lines[first].runid:0;
+	for(i=first;i<doc.count && doc.lines[i].runnable && doc.lines[i].runid==runid;i++){
+		n=strlen(doc.lines[i].text);
+		if(used+n+(i+1<doc.count && doc.lines[i+1].runnable && doc.lines[i+1].runid==runid?1:0)>MaxGuestCommand){strecpy(feedback,feedback+sizeof feedback,"Command exceeds the guest runtime's 384-byte limit");paintstatus();return;}
+		memcpy(command+used,doc.lines[i].text,n);used+=n;
+		if(i+1<doc.count && doc.lines[i+1].runnable && doc.lines[i+1].runid==runid)command[used++]='\n';
+	}
+	command[used]=0;
+	if(used==0){strecpy(feedback,feedback+sizeof feedback,"Empty rc block cannot run");paintstatus();return;}
+	frame=used+1;packet=malloc(frame+4);if(packet==nil)return;
+	packet[0]=0x80;packet[1]=0;packet[2]=frame>>8;packet[3]=frame;packet[4]=graphical?'W':'C';memcpy(packet+5,command,used);
+	wrote=inputfd<0?-1:write(inputfd,packet,frame+4);
+	if(wrote!=frame+4){if(inputfd>=0)close(inputfd);inputfd=-1;guestaction=0;strecpy(feedback,feedback+sizeof feedback,"Guest action dispatch failed; no automatic retry");}
+	else{guestaction=1;sending=1;expected=view.sequence+1;started=nsec();strcpy(working,"Working.");strecpy(feedback,feedback+sizeof feedback,"Running clicked rc block in selected 9front workspace");}
+	free(packet);paintstatus();
+}
+
+static void
 cancel(void)
 {
  char file[512];
  int fd;
  if(!view.pending) return;
+	if(guestaction){viewabandon(&view);strecpy(feedback,feedback+sizeof feedback,"Wait hidden; job may continue; chat input waits");paintstatus();return;}
  snprint(file,sizeof file,"%s/%s/ctl",mountroot,conversation);
  alarm(5000);
  fd=open(file,OWRITE);
@@ -284,6 +573,7 @@ quitchat(void)
  alarm(5000);fd=open(file,OWRITE);n=fd<0?-1:write(fd,"close",5);
  if(fd>=0)close(fd);alarm(0);
  if(n!=5){strcpy(feedback,"Close failed/unknown; not retried. Use rio close.");paintstatus();return;}
+	emojifree();
  exits(nil);
 }
 
@@ -291,6 +581,7 @@ static MdDoc history;
 static void
 toggleraw(void)
 {
+ selection=selecting=0;
  if(!literal){
   if(raw==nil)return;
   history=doc;memset(&doc,0,sizeof doc);
@@ -326,20 +617,70 @@ pasteinput(void)
  free(text);
 }
 
+static int
+isbackendreset(char *question, char *notice)
+{
+	int i,n;
+	if(question==nil || notice==nil || strstr(notice,"reset the conversation before switching backend")==nil ||
+	   strncmp(question,"/backend ",9)!=0)
+		return 0;
+	n=strlen(question+9);
+	if(n<1 || n>32 || question[9]<'a' || question[9]>'z')return 0;
+	for(i=0;i<n;i++){
+		char c=question[9+i];
+		if(!((c>='a'&&c<='z') || (c>='0'&&c<='9') || c=='_' || c=='-'))return 0;
+	}
+	memcpy(backendtarget,question+9,n);backendtarget[n]=0;
+	return 1;
+}
+
+static void
+backendcancel(void)
+{
+	backendmodal=0;
+	appendtext("Backend switch cancelled; selected backend and model history are unchanged.",1,MdNotice);
+	layout();paint();
+}
+
+static void
+backendconfirm(void)
+{
+	char command[48];
+	uchar packet[128];
+	int n1,n2,n,wrote;
+	backendmodal=0;
+	snprint(command,sizeof command,"/backend %s",backendtarget);
+	n1=strlen("/reset");n2=strlen(command);
+	packet[0]=packet[1]=packet[2]=0;packet[3]=n1;memcpy(packet+4,"/reset",n1);
+	n=4+n1;packet[n]=packet[n+1]=packet[n+2]=0;packet[n+3]=n2;memcpy(packet+n+4,command,n2);n+=4+n2;
+	wrote=inputfd<0?-1:write(inputfd,packet,n);
+	if(wrote!=n){
+		strecpy(feedback,feedback+sizeof feedback,"Switch dispatch uncertain; inspect /backend before retrying");
+		appendtext("Backend switch dispatch was incomplete or unknown; inspect the selected backend before retrying.",1,MdNotice);
+		layout();paint();return;
+	}
+	appendtext("Confirmed: clearing model history and switching backend.",1,MdNotice);
+	sending=1;expected=view.sequence+2;strcpy(working,"Working.");started=nsec();
+	strecpy(feedback,feedback+sizeof feedback,"Resetting context and switching backend");
+	paint();
+}
+
 static void
 actions(Mouse *mouse)
 {
- static char *items[]={"send", "paste", "copy latest raw", "toggle latest raw", "abandon result", "pan code left", "pan code right", "quit chat", nil};
+	static char *items[]={"send", "paste", "copy selection to snarf", "copy latest raw", "toggle latest raw", "abandon result", "pan code left", "pan code right", "emoji credits", "quit chat", nil};
  static Menu menu={items};
  switch(emenuhit(2,mouse,&menu)){
  case 0:sendinput();break;
  case 1:pasteinput();break;
- case 2:copyraw();break;
- case 3:toggleraw();break;
- case 4:cancel();break;
- case 5:horizontal-=8;if(horizontal<0)horizontal=0;break;
- case 6:horizontal+=8;break;
- case 7:quitchat();break;
+	case 2:copyselection();break;
+	case 3:copyraw();break;
+	case 4:toggleraw();break;
+	case 5:cancel();break;
+	case 6:horizontal-=8;if(horizontal<0)horizontal=0;break;
+	case 7:horizontal+=8;break;
+	case 8:strecpy(feedback,feedback+sizeof feedback,"OpenMoji CC BY-SA; Noto Emoji OFL 1.1");break;
+	case 9:quitchat();break;
  }
 }
 
@@ -363,13 +704,16 @@ responseviewer(char *dir, char *root, char *id, int ready, int parent, int input
  if(stringwidth(fixed,"i")!=stringwidth(fixed,"W")){
   fprint(2,"Gerard needs a fixed-width response font\n");write(ready,"0",1);close(ready);exits("font");
  }
+	emojiinit(root,id);
  ink=display->black;
  blue=allocimage(display,Rect(0,0,1,1),screen->chan,1,0x174b80ff);
  muted=allocimage(display,Rect(0,0,1,1),screen->chan,1,0x555555ff);
  shade=allocimage(display,Rect(0,0,1,1),screen->chan,1,0xeeeeeeff);
  noticebg=allocimage(display,Rect(0,0,1,1),screen->chan,1,0xfff0c0ff);
- if(!blue || !muted || !shade || !noticebg) sysfatal("Gerard colors: %r");
+ selectbg=allocimage(display,Rect(0,0,1,1),screen->chan,1,0x8ab6e6ff);
+ if(!blue || !muted || !shade || !noticebg || !selectbg) sysfatal("Gerard colors: %r");
  lh=fixed->height+3;
+	if(emojifont!=nil && emojifont->height+3>lh)lh=emojifont->height+3;
  einit(Emouse|Ekeyboard);timer=etimer(0,450);
  write(ready,"1",1);close(ready);
  paint();
@@ -377,6 +721,19 @@ responseviewer(char *dir, char *root, char *id, int ready, int parent, int input
   kind=event(&e);
   page=Dy(body)/lh-1; if(page<1) page=1;
   if(kind==timer){refresh();continue;}
+  if(backendmodal){
+   if(kind==Ekeyboard){
+    if(e.kbdc=='\n' || e.kbdc=='y' || e.kbdc=='Y')backendconfirm();
+    else if(e.kbdc==0x1b || e.kbdc=='n' || e.kbdc=='N')backendcancel();
+   }else if(kind==Emouse){
+    if((e.mouse.buttons&1) && !(previousbuttons&1)){
+     if(ptinrect(e.mouse.xy,backendyes))backendconfirm();
+     else if(ptinrect(e.mouse.xy,backendno))backendcancel();
+    }
+    previousbuttons=e.mouse.buttons;
+   }
+   continue;
+  }
   if(kind==Ekeyboard){
    feedback[0]=0;
    switch(e.kbdc){
@@ -405,6 +762,25 @@ responseviewer(char *dir, char *root, char *id, int ready, int parent, int input
   }else if(kind==Emouse){
    if(e.mouse.buttons&8) top-=3;
    if(e.mouse.buttons&16) top+=3;
+   if((e.mouse.buttons&1) && !(previousbuttons&1)){
+    if(ptinrect(e.mouse.xy,body)){
+     int ri,yy;Rectangle b;Row *r;
+     ri=top+(e.mouse.xy.y-body.min.y)/lh;
+     if(ri>=0 && ri<nrows && rows[ri].line<0){
+      yy=body.min.y+(ri-top)*lh;
+      r=&rows[ri];
+      b=Rect(body.max.x-116,yy+1,body.max.x-62,yy+lh-1);
+      if(ptinrect(e.mouse.xy,b))sendrun(r->begin,0);
+      else{b=Rect(body.max.x-56,yy+1,body.max.x-4,yy+lh-1);if(ptinrect(e.mouse.xy,b))sendrun(r->begin,1);}
+     }else selectpoint(e.mouse.xy,1);
+    }
+   }else if((e.mouse.buttons&1) && selecting){
+    Point q;q=e.mouse.xy;
+    if(q.y<body.min.y){if(top>0)top--;q.y=body.min.y;}
+    else if(q.y>=body.max.y){if(top<nrows-1)top++;q.y=body.max.y-1;}
+    selectpoint(q,0);
+   }
+   if(!(e.mouse.buttons&1) && (previousbuttons&1))selecting=0;
    /* Middle-button menu follows native selection convention. */
    if((e.mouse.buttons&2) && !(previousbuttons&2)){
     actions(&e.mouse);
@@ -420,21 +796,49 @@ responseviewer(char *dir, char *root, char *id, int ready, int parent, int input
 /* Human-only startup configuration. No model tool or shell command path. */
 static char *settingnames[]={"network","audio","plumbing"};
 static char *settinglabels[]={"Guest networking","Audio I/O and mixer","Shared plumbing"};
+static char *settingicons[]={"1F310","1F50A","1F517"};
 static int settingon[3], settingoriginal[3], settingoptional[3], settingstartup;
-static char settingpolicy[3][32], settingbackend[64], settingdeadline[64], settingerror[128];
+static char settingpolicy[3][32], settingbackend[64], settingdeadline[64], settingerror[192];
 static Rectangle settingrows[3], settingapply;
+
+/* Draw the settings symbols with the same bundled emoji assets as chat text.
+ * Keep the full textual choice beside each icon, including when the bundle is
+ * unavailable, so the selector remains understandable without artwork. */
+static int
+settingicon(int i, Point p)
+{
+	Emoji *e;
+	Image *mask;
+	Rune glyph[2];
+
+	if(emojidb == nil)
+		return 0;
+	e = emojifind(emojidb, settingicons[i]);
+	if(e == nil)
+		return 0;
+	if(emojifont != nil && e->glyph != 0){
+		glyph[0] = e->glyph;
+		glyph[1] = 0;
+		runestring(screen, p, display->black, ZP, emojifont, glyph);
+	}else if((mask = emojiimage(e)) != nil)
+		draw(screen, Rect(p.x, p.y, p.x+EmojiPixels, p.y+EmojiPixels), display->black, mask, mask->r.min);
+	else
+		return 0;
+	return EmojiPixels+6;
+}
 
 static void
 settingspaint(void)
 {
- int i,y;char text[256];
+ int i,y,x;char text[256];
  draw(screen,screen->r,display->white,nil,ZP);
  string(screen,addpt(screen->r.min,Pt(12,10)),display->black,ZP,font,settingstartup?"Gerard — new workspace settings":"Gerard — current workspace settings");
  for(i=0;i<3;i++){
   y=screen->r.min.y+48+i*36;
   settingrows[i]=Rect(screen->r.min.x+10,y,screen->r.max.x-10,y+30);
   snprint(text,sizeof text,"[%s] %s: %s%s",settingon[i]?"x":" ",settinglabels[i],settingpolicy[i],settingstartup&&settingoptional[i]?" (click to change)":" (fixed)");
-  string(screen,Pt(settingrows[i].min.x+4,y+5),display->black,ZP,font,text);
+  x=settingicon(i,Pt(settingrows[i].min.x+4,y+7));
+  string(screen,Pt(settingrows[i].min.x+4+x,y+5),display->black,ZP,font,text);
  }
  snprint(text,sizeof text,"Backend: %s",settingbackend);string(screen,addpt(screen->r.min,Pt(14,166)),display->black,ZP,font,text);
  snprint(text,sizeof text,"Task deadline: %s (host setting)",settingdeadline);string(screen,addpt(screen->r.min,Pt(14,190)),display->black,ZP,font,text);
@@ -457,7 +861,7 @@ settingread(char *root, char *id, char *name, char *buf, int capacity)
 int
 gerardsettings(char *root, char *id, int startup)
 {
- int p[2],pid,i,fd,n,oldbuttons,apply,cancel;char result,buf[32768],file[512],*value;
+ int p[2],pid,i,fd,n,wrote,oldbuttons,apply,cancel;char result,buf[32768],file[512],ioerror[ERRMAX],*value;
  Event e;
  if(pipe(p)<0)return -1;
  pid=rfork(RFPROC|RFFDG|RFNAMEG|RFNOTEG|RFNOWAIT);
@@ -483,6 +887,7 @@ gerardsettings(char *root, char *id, int startup)
    if(n){value[n]=0;snprint(settingdeadline,sizeof settingdeadline,"%s seconds",value);}}
  }
  if(newwindow("-dx 620 -dy 330")<0 || initdraw(nil,nil,"Gerard — settings")<0){write(p[1],"E",1);close(p[1]);exits("settings draw");}
+	emojiinit(root,id);
  einit(Emouse|Ekeyboard);oldbuttons=0;settingspaint();
  for(;;){
   n=event(&e);apply=cancel=0;
@@ -502,12 +907,19 @@ gerardsettings(char *root, char *id, int startup)
    if(apply && startup)for(i=0;i<3;i++)if(settingoptional[i] && settingon[i]!=settingoriginal[i]){
     snprint(file,sizeof file,"%s/%s/%s",root,id,settingnames[i]);
     alarm(5000);fd=open(file,OWRITE);value=settingon[i]?"on":"off";
-    if(fd<0 || write(fd,value,strlen(value))!=strlen(value))result='0';
+    wrote=fd<0?-1:write(fd,value,strlen(value));
+    if(wrote!=(int)strlen(value)){
+     rerrstr(ioerror,sizeof ioerror);
+     if(wrote<0)snprint(settingerror,sizeof settingerror,"%s write failed/unknown: %.80s. Esc cancels; do not retry.",settinglabels[i],ioerror);
+     else snprint(settingerror,sizeof settingerror,"%s short write %d/%d; outcome unknown. Esc cancels; do not retry.",settinglabels[i],wrote,(int)strlen(value));
+     result='0';
+    }
     if(fd>=0)close(fd);alarm(0);
     if(result=='0')break; /* unknown write is not retried; discard this conversation */
    }
    if(result=='0' && apply){
-    strcpy(settingerror,"Settings write failed/unknown; not retried. Esc to cancel.");settingspaint();continue;
+    if(!settingerror[0])strcpy(settingerror,"Setting write failed/unknown; Esc cancels; do not retry.");
+    settingspaint();continue;
    }
    write(p[1],&result,1);close(p[1]);
    fd=open("/dev/wctl",OWRITE);if(fd>=0){write(fd,"delete",6);close(fd);}

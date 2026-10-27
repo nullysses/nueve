@@ -142,13 +142,19 @@ surfaceclose(void)
 }
 
 char*
-surfaceinput(int fd)
+surfaceinput(int fd, int *action)
 {
- unsigned char header[4];char *text;unsigned int n;
+	unsigned char header[4];char *text;unsigned int n;int typed;
  if(readn(fd,header,4)!=4)return nil;
- n=((unsigned int)header[0]<<24)|(header[1]<<16)|(header[2]<<8)|header[3];
- if(n<1 || n>16384)return nil;
- text=malloc(n+1);if(text==nil)return nil;
- if(readn(fd,text,n)!=(int)n || memchr(text,0,n)){free(text);return nil;}
- text[n]=0;return text;
+	*action=0;typed=(header[0]&0x80)!=0;
+	n=((unsigned int)(header[0]&0x7f)<<24)|(header[1]<<16)|(header[2]<<8)|header[3];
+	if(n<1 || n>16384 || (typed && n<2))return nil;
+	text=malloc(n+1);if(text==nil)return nil;
+	if(readn(fd,text,n)!=(int)n || memchr(text,0,n)){free(text);return nil;}
+	text[n]=0;
+	if(typed){
+		if(text[0]!='C' && text[0]!='W'){free(text);return nil;}
+		*action=text[0];memmove(text,text+1,n);
+	}
+	return text;
 }

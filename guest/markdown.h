@@ -7,6 +7,8 @@ struct MdLine {
  char *text;
  unsigned char *style;
  int kind;
+ int runnable;
+ int runid;
 };
 struct MdDoc {
  MdLine *lines;

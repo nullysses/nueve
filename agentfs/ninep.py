@@ -12,11 +12,12 @@ DMDIR = 0x80000000
 FILES = ("request", "response", "status", "error", "ctl", "backend", "capabilities", "windows", "workspace", "workspace-config", "network", "audio", "plumbing")
 ASSETS = {"client.c": Path(__file__).parent.parent / "guest/client.c",
           "chat.rc": Path(__file__).parent.parent / "guest/chat.rc",
+          "gerard-emoji-runtime.tar.gz": Path(__file__).parent.parent / "guest/gerard-emoji-runtime.tar.gz",
           "export-workspace.rc": Path(__file__).parent.parent / "guest/export-workspace.rc",
           "start.rc": Path(__file__).parent.parent / "guest/start.rc",
           "windows.c": Path(__file__).parent.parent / "guest/windows.c",
           **{name: Path(__file__).parent.parent / "guest" / name for name in
-             ("surface.c", "surface.h", "viewer.c", "markdown.c", "markdown.h", "viewstate.c", "viewstate.h", "workspace.c", "workspace.h", "workspace-client.c", "workspace-setup.rc")}}
+             ("surface.c", "surface.h", "viewer.c", "markdown.c", "markdown.h", "viewstate.c", "viewstate.h", "emoji.c", "emoji.h", "emoji-license.txt", "workspace.c", "workspace.h", "workspace-client.c", "workspace-setup.rc")}}
 
 
 def pack(fmt, *values):

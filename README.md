@@ -209,8 +209,9 @@ This guest's installed audio programs live under `/bin/audio/` (for example
 ### Workspace settings and plumbing
 
 The native **Gerard — settings** window replaces the accumulating startup console
-questions. Click networking, audio or **shared plumbing**, or press N/A/P, then
-Enter to start; Escape cancels. Options disabled by host configuration or inherited
+questions. 🌐 marks networking, 🔊 audio, and 🔗 shared plumbing; each icon is
+paired with its full text label. Click a choice or press N/A/P, then Enter to
+start; Escape cancels. Options disabled by host configuration or inherited
 in full mode cannot be toggled. Drawing failure preserves console startup choices.
 `/settings` reopens a read-only view for the current workspace, including the
 selected backend and host task deadline. `/backend NAME` still selects a backend;
@@ -245,9 +246,13 @@ an actual lookup/execution error, not an invented authorization restriction.
 Previous assistant refusals do not define policy. `/reset` can clear stale model
 claims, but host instruction changes require restarting the Debian server.
 
-Use `/reset` before `/backend codex` or `/backend ollama`. Switching and reset
-retain the same workspace identity. Tool availability and the selected profile
-appear in `/backend` capabilities. Host paths and guest paths are distinct.
+In Gerard's graphical client, `/backend codex` or `/backend ollama` opens a
+confirmation modal when switching would otherwise be rejected because history
+exists. Confirm to reset model context and switch; cancel to keep both unchanged.
+The console compatibility client still requires an explicit `/reset` first.
+Switching and reset retain the same workspace identity. Tool availability and
+the selected profile appear in `/backend` capabilities. Host paths and guest
+paths are distinct.
 
 ### Execution interface and limits
 
@@ -425,12 +430,32 @@ help identify unfenced diagrams; fence art/code for an unambiguous choice. Tabs 
 use eight-column stops. Put ASCII art/code in fences for unambiguous literal
 rendering: unsupported or ambiguous Markdown remains readable rather than being
 a complete CommonMark implementation. Nested inline styles and reference-style
-links are not fully interpreted. HTML stays inert text. No code or link executes.
+links are not fully interpreted. HTML stays inert text. Code remains inert until
+the human clicks one of the explicit controls on a fenced `rc` block; links do
+not execute.
 
 Links display their label **and full destination**, and file references remain
-visible. This increment has no clickable lookup/plumbing or arbitrary text
-selection inside the drawn response: use Copy raw, the raw view, or open/cat its
-snapshot in a native editor/console for selection and saving. The composer provides keyboard editing; drawn history has no arbitrary selection.
+visible. Drag with button 1 to select rendered history text. Button 2 → **Copy
+selection to snarf** copies that selection to `/dev/snarf`; **Copy latest raw**
+continues to copy the exact assistant response bytes, including Markdown syntax.
+Selection copies displayed text, so formatting delimiters are omitted and soft
+wraps do not add newlines.
+
+Fenced `rc` blocks have **Run** and **Window** controls. Only a human click starts
+the visible block, through this conversation's existing
+`resources/workspace/ctl` 9P resource and selected guest namespace. It never
+runs on Debian. **Run** uses bounded capture mode, then opens a separate native
+rio result window with guest stdout, stderr, exit status and job identity. The
+captured output is kept out of Gerard's chat history. **Window** launches the
+command in a supervised native guest window and returns after the launch acknowledgment;
+that acknowledgment does not prove the command's effect, and its job retains
+global capacity until cleanup. Use Window for long-running interactive programs
+and omit an outer `window` wrapper; the control already provides a native window.
+The command must fit the guest's 384-byte limit and JSON control-message bound.
+There is no automatic retry. Ctrl-C during a captured guest run dismisses the
+progress display but does not stop the guest process; chat input waits until the
+client regains control. Check its job/effects before trying again. Model-generated
+code stays inert unless the user deliberately clicks a control on its block.
 
 In the chat window:
 
@@ -440,7 +465,7 @@ In the chat window:
 - Left/Right move through UTF-8 characters; Backspace/Delete erase; Ctrl-A/Ctrl-E
   move to start/end and Ctrl-U clears the draft. Input is limited to 16384 bytes.
 - Wheel / Up / Down / Page Up / Page Down scroll history; Home/End jump.
-- The button 2 menu provides Send, Paste, Copy latest raw, Toggle latest raw,
+- The button 2 menu provides Send, Paste, Copy selection to snarf, Copy latest raw, Toggle latest raw,
   Abandon result, horizontal code panning, and Quit chat. Ordinary letters always
   type text; they are no longer viewer shortcuts. Escape shows a controls hint.
 - Ctrl-C or Abandon result sends the existing conversation cancellation. This
@@ -457,6 +482,20 @@ sections are omitted with a notice when that bound is reached. Raw snapshots
 remain available. Raw mode/Copy refer to the latest assistant response, not an
 assembled or reformatted transcript. Commands/errors are displayed separately in
 amber. Switching raw mode restores scrollback without changing its source.
+
+Gerard renders supported Unicode emoji inline without changing response bytes:
+the local Noto Emoji sequence font is preferred, with OpenMoji artwork as a
+fallback. The compact runtime bundle is served read-only with the guest client
+and installed on first launch at
+`$home/nueve/gerard-emoji-runtime/gerard-emoji`. This dedicated runtime
+directory does not replace an extracted source kit. It includes the exact
+catalog, OpenMoji 16 px masks, Noto-derived 16 px native fonts, and their
+attributions/licenses. Models are told ordinary Unicode emoji are usable. Only
+catalogued sequences are drawn as artwork; unsupported sequences remain literal
+text. Emoji in inline code and preformatted blocks remains literal, and Raw / Copy
+still returns the exact original response. The bundled font is an emoji face,
+not a general text font. Gerard's button 2 **emoji credits** item identifies
+OpenMoji CC BY-SA and Noto Emoji OFL licensing.
 
 After accepted submit, a fixed header cycles `Working.`, `Working..`, `Working...`
 at 450 ms intervals. A separate drawing/event process remains responsive while
@@ -493,8 +532,9 @@ rc /n/agent/chat.rc tcp!10.0.2.2!5645 console
 
 If drawing initialization fails, Gerard falls back to its console. Once the
 combined chat has started, closing it closes the chat instead of leaving a hidden
-console waiting for input. This is native text chat, not a browser, general editor
-or executable Markdown surface.
+console waiting for input. This is native text chat, not a browser or general
+editor. Its only command action is the explicit Run/Window control on a fenced
+`rc` block, described above.
 
 ## Host workflow policy and budgets
 
@@ -889,12 +929,17 @@ rc /n/nueve-setup/chat.rc tcp!10.0.2.2!5645
 ```
 
 The client displays its selected backend at startup. `/backends` lists registered
-names. `/backend` shows the current name and JSON capabilities. `/backend ollama`
-or `/backend codex` selects that backend for this conversation and prints the
-new selection. After a completed turn, use `/reset` before `/backend NAME`.
-Other conversations and their defaults are unaffected; no port change or
-reconnection is needed. Existing clients that never select a backend use the
-server default exactly as before.
+names, and `/backend` shows the current name and JSON capabilities. In Gerard's
+combined rio client, `/backend NAME` switches directly when the conversation is
+empty. If the host rejects a registered target because history exists, Gerard
+opens a modal explaining that confirmation clears **model context**. Enter/Y or
+click **Reset + switch** to clear context and switch; Escape/N or **Cancel** leaves
+both the current backend and context unchanged. Visible local scrollback remains
+on screen. Unknown backends and busy/active requests do not offer a reset prompt.
+The console compatibility client retains the explicit `/reset` then
+`/backend NAME` flow. Other conversations and their defaults are unaffected; no
+port change or reconnection is needed. Existing clients that never select a
+backend use the server default exactly as before.
 
 A switch requires no retained history, staged request bytes, open request
 writer, or active worker/cleanup. Rejected writes change no conversation state.
@@ -942,7 +987,7 @@ false`, and no search schema is offered. Omit both flags for no web access.
 Web flags require a registered Ollama backend. Existing single-backend startup
 and guest-file-only behavior remain unchanged.
 
-From rio, select Ollama (reset before switching an established conversation):
+From rio, select Ollama; an established conversation asks before clearing model context:
 
 ```text
 /backend

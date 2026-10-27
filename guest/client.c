@@ -8,6 +8,199 @@ char *root = "/n/agent";
 char id[32];
 char path[256];
 void startwindows(void);
+int guestoutputwindow(char*, int, char*, int);
+int agentopen(char*, int);
+static char guestresult[65536];
+
+static int
+appendjson(char *dst, int cap, int *n, char *s)
+{
+	int i;uchar c;char esc[8];
+	if(*n+2>=cap)return -1;dst[(*n)++]='"';
+	for(i=0;s[i];i++){
+		c=s[i];
+		if(c=='"' || c=='\\'){if(*n+2>=cap)return -1;dst[(*n)++]='\\';dst[(*n)++]=c;}
+		else if(c=='\n' || c=='\r' || c=='\t'){
+			if(*n+2>=cap)return -1;dst[(*n)++]='\\';dst[(*n)++]=c=='\n'?'n':c=='\r'?'r':'t';
+		}else if(c<32){snprint(esc,sizeof esc,"\\u%04x",c);if(*n+6>=cap)return -1;memcpy(dst+*n,esc,6);*n+=6;}
+		else{if(*n+1>=cap)return -1;dst[(*n)++]=c;}
+	}
+	if(*n+1>=cap)return -1;dst[(*n)++]='"';dst[*n]=0;return 0;
+}
+
+static char*
+jsonstring(char *start, char *out, int cap)
+{
+	int n,v,h,i;char c;Rune r;char b[UTFmax];
+	if(*start!='"')return nil;n=0;
+	for(start++;*start && *start!='"';start++){
+		c=*start;
+		if(c=='\\'){
+			c=*++start;if(!c)return nil;
+			switch(c){case '"':case '\\':case '/':break;case 'n':c='\n';break;case 'r':c='\r';break;case 't':c='\t';break;
+			case 'b':c='\b';break;case 'f':c='\f';break;
+			case 'u':
+				v=0;for(i=0;i<4;i++){c=*++start;if(c>='0'&&c<='9')h=c-'0';else if(c>='a'&&c<='f')h=c-'a'+10;else if(c>='A'&&c<='F')h=c-'A'+10;else return nil;v=(v<<4)|h;}
+				if(v==0)v='?';
+				r=v;h=runetochar(b,&r);if(n+h>=cap)return nil;memcpy(out+n,b,h);n+=h;continue;
+			default:return nil;}
+		}
+		if(n+1>=cap)return nil;out[n++]=c;
+	}
+	if(*start!='"')return nil;out[n]=0;return start+1;
+}
+
+static char*
+jsonskip(char *start)
+{
+	int i;char c;
+	if(*start!='"')return nil;
+	for(start++;*start && *start!='"';start++){
+		if(*start!='\\')continue;
+		c=*++start;if(!c)return nil;
+		if(c=='u'){
+			for(i=0;i<4;i++)if(!*++start)return nil;
+		}else if(!strchr("\\\"/bfnrt",c))return nil;
+	}
+	return *start=='"'?start+1:nil;
+}
+
+/* Extract an exact named JSON string (first or last occurrence). */
+static int
+jsonfield(char *json, char *key, char *out, int cap, int last)
+{
+	char *p,*q,*value,name[128];int found;
+	p=json;found=0;
+	while(*p){
+		if(*p!='"'){p++;continue;}
+		q=jsonskip(p);if(q==nil)return -1;
+		while(*q==' '||*q=='\t'||*q=='\r'||*q=='\n')q++;
+		if(*q==':' && jsonstring(p,name,sizeof name)!=nil && !strcmp(name,key)){
+			q++;while(*q==' '||*q=='\t'||*q=='\r'||*q=='\n')q++;
+			if(*q=='"'){
+				value=jsonstring(q,out,cap);if(value==nil)return -1;found=1;if(!last)return 1;p=value;continue;
+			}
+		}
+		p=q;
+	}
+	return found;
+}
+
+static int
+jsontrue(char *json, char *key)
+{
+	char *p,*q,name[128];int yes;
+	p=json;yes=0;
+	while(*p){
+		if(*p!='"'){p++;continue;}
+		q=jsonskip(p);if(q==nil)return 0;
+		while(*q==' '||*q=='\t'||*q=='\r'||*q=='\n')q++;
+		if(*q==':' && jsonstring(p,name,sizeof name)!=nil && !strcmp(name,key)){
+			q++;while(*q==' '||*q=='\t'||*q=='\r'||*q=='\n')q++;
+			yes=!strncmp(q,"true",4);p=q+strlen(q);continue;
+		}
+		p=q;
+	}
+	return yes;
+}
+
+/* Make command output inert before putting untrusted bytes in a rio text file.
+ * Preserve UTF-8, tabs and line breaks; render terminal/control bytes visibly. */
+static int
+appendvisible(char *dst, int cap, int used, char *src)
+{
+	static char hex[]="0123456789abcdef";
+	uchar c;
+	int i;
+
+	for(i=0;src[i];i++){
+		c=src[i];
+		if(c=='\n' || c=='\t' || (c>=0x20 && c!=0x7f)){
+			if(used+1>=cap)break;
+			dst[used++]=c;
+		}else{
+			if(used+4>=cap)break;
+			dst[used++]='\\';dst[used++]='x';
+			dst[used++]=hex[c>>4];dst[used++]=hex[c&15];
+		}
+	}
+	dst[used]=0;
+	return used;
+}
+
+static int
+resourcecall(char *request, char *result, int cap)
+{
+	char ctl[512],res[512];int fd,n,total;
+	snprint(ctl,sizeof ctl,"%s/%s/resources/workspace/ctl",root,id);
+	snprint(res,sizeof res,"%s/%s/resources/workspace/result",root,id);
+	alarm(5000);fd=open(ctl,OWRITE);
+	if(fd<0){alarm(0);return -1;}
+	n=strlen(request);n=write(fd,request,n);close(fd);alarm(0);
+	if(n!=(int)strlen(request))return -1;
+	alarm(5000);fd=open(res,OREAD);if(fd<0){alarm(0);return -1;}
+	total=0;
+	while(total<cap-1 && (n=read(fd,result+total,cap-1-total))>0)total+=n;
+	close(fd);alarm(0);
+	if(n<0 || total==cap-1)return -1;result[total]=0;return total;
+}
+
+static int
+workspace_seconds(void)
+{
+	char buf[1024],*fields[8];int fd,n,seconds;
+	fd=agentopen("workspace-config",OREAD);if(fd<0)return -1;
+	n=readn(fd,buf,sizeof buf-1);close(fd);if(n<=0)return -1;buf[n]=0;
+	if(tokenize(buf,fields,nelem(fields))<6 || strcmp(fields[0],"v2"))return -1;
+	seconds=0;for(n=0;fields[4][n];n++){if(fields[4][n]<'0'||fields[4][n]>'9')return -1;seconds=seconds*10+fields[4][n]-'0';if(seconds>3600)return -1;}
+	return seconds>=1?seconds:-1;
+}
+
+static void
+run_guest_block(char *command, int graphical)
+{
+	char request[1024],job[80],state[40],poll[160],out[4096],errout[4096],exitstatus[300];
+	char display[10000],windowresult[256];
+	int n,used,seconds,shown;vlong until;
+	seconds=workspace_seconds();
+	if(seconds<1){fprint(2,"Guest command not started: cannot read the host-configured workspace deadline.\n");return;}
+	used=snprint(request,sizeof request,"{\"op\":\"run\",\"mode\":\"%s\",\"seconds\":%d,\"command\":",graphical?"window":"capture",seconds);
+	if(appendjson(request,sizeof request,&used,command)<0 || used+2>512){fprint(2,"Guest command not started: encoded request exceeds the control-message limit.\n");return;}
+	request[used++]='}';request[used]=0;
+	n=resourcecall(request,guestresult,sizeof guestresult);
+	if(n<0){fprint(2,"Guest command launch failed or is unknown; do not retry without checking workspace status.\n");return;}
+	if(jsonfield(guestresult,"job_id",job,sizeof job,0)!=1 || strlen(job)!=32){fprint(2,"Guest command launch returned no valid job identity; outcome unknown.\n");return;}
+	if(graphical){print("Guest process launched in a native workspace window; job %s. Launch acknowledgment is not proof of the requested effect. The window is human-controlled and the guest job retains capacity until cleanup.\n",job);return;}
+	out[0]=errout[0]=exitstatus[0]=0;
+	print("Guest command accepted; job %s. Waiting for the configured guest deadline (Ctrl-C abandons this wait; it does not stop the guest process).\n",job);
+	snprint(poll,sizeof poll,"{\"op\":\"status\",\"job\":\"%s\"}",job);
+	until=nsec()+(vlong)(seconds+10)*1000000000LL;
+	for(;;){
+		sleep(300);
+		if(nsec()>=until){fprint(2,"Guest command wait exceeded its bounded cleanup margin; job outcome unknown, do not retry. Job %s.\n",job);return;}
+		n=resourcecall(poll,guestresult,sizeof guestresult);
+		if(n<0){fprint(2,"Guest command job %s status unavailable; outcome unknown, do not retry.\n",job);return;}
+		if(jsonfield(guestresult,"state",state,sizeof state,1)<1){fprint(2,"Guest command job %s returned malformed status; outcome unknown.\n",job);return;}
+		if(!strcmp(state,"exited") || !strcmp(state,"cancelled") || !strcmp(state,"timedout") || !strcmp(state,"unknown"))break;
+	}
+	jsonfield(guestresult,"stdout",out,sizeof out,1);jsonfield(guestresult,"stderr",errout,sizeof errout,1);jsonfield(guestresult,"exit_status",exitstatus,sizeof exitstatus,1);
+	used=snprint(display,sizeof display,"Guest command result\nJob: %s\nState: %s\nExit status: %s%s\n",
+		job,state,exitstatus[0]?exitstatus:!strcmp(state,"exited")?"clean":"not reported",
+		jsontrue(guestresult,"truncated")?" (output truncated)":"");
+	if(out[0]){
+		used+=snprint(display+used,sizeof display-used,"\nstdout:\n");
+		used=appendvisible(display,sizeof display,used,out);
+		if(used>0 && display[used-1]!='\n' && used+1<sizeof display)display[used++]='\n',display[used]=0;
+	}
+	if(errout[0]){
+		used+=snprint(display+used,sizeof display-used,"\nstderr:\n");
+		used=appendvisible(display,sizeof display,used,errout);
+		if(used>0 && display[used-1]!='\n' && used+1<sizeof display)display[used++]='\n',display[used]=0;
+	}
+	if(!out[0] && !errout[0])used+=snprint(display+used,sizeof display-used,"\n(no output)\n");
+	shown=guestoutputwindow(display,used,windowresult,sizeof windowresult);
+	if(shown<0)fprint(2,"Guest job %s completed; could not open its result window: %s. The command result remains subject to the reported state; inspect before retrying.\n",job,windowresult);
+}
 
 int
 agentopen(char *name, int mode)
@@ -132,7 +325,7 @@ main(int argc, char **argv)
 {
 	Biobuf input;
 	char *line, buf[4096], error[ERRMAX];
-	int console, workspace, gui, settings;
+	int console, workspace, gui, settings, inputaction;
 	int fd, n, length, off, wrote;
 
 	if(rfork(RFENVG)<0)
@@ -202,16 +395,21 @@ main(int argc, char **argv)
 	for(;;){
 		surfacefinish();
 		if(gui<0)print("you> ");
-		line = gui>=0 ? surfaceinput(gui) : Brdstr(&input, '\n', 1);
+		inputaction=0;
+		line = gui>=0 ? surfaceinput(gui,&inputaction) : Brdstr(&input, '\n', 1);
 		if(line == nil)
 			break;
-		if(strcmp(line, "/quit") == 0){
+		if(inputaction==0 && strcmp(line, "/quit") == 0){
 			free(line);
 			break;
 		}
 		if(line[0] == 0){
 			free(line);
 			continue;
+		}
+		if(gui>=0 && (inputaction=='C' || inputaction=='W')){
+			surfacequestion("Run clicked rc block in the selected 9front guest workspace.");
+			alarm(0);run_guest_block(line,inputaction=='W');surfacefinish();free(line);continue;
 		}
 		if(gui>=0)surfacequestion(line);
 		alarm(15000);

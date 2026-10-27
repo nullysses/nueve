@@ -1777,3 +1777,96 @@ window page; rediscovered window 2 was captured with topng, and Qwen successfull
 read both lines from the fresh 3504-byte image. These are separate tests, not
 proof of one autonomous multi-step turn. Existing chat/main bridge were preserved;
 the latter needs a coordinated restart before its new 8 MiB bound applies.
+# 2026-10-26: Local emoji rendering and Noto runtime bundle
+
+The Gerard emoji kit's source archive intentionally omits Noto font binaries.
+Its `README.md`, `sources.lock.json`, `tools/build.py`, and `install-fonts.rc`
+document the reproducible local build and matching catalog requirement. For the
+client, build the pinned Noto source locally into native Plan 9 fonts, then ship
+the generated fonts with the matching catalog and OpenMoji native masks. The
+runtime uses the Noto sequence face first and a bounded cache of icon images as
+fallback; never store its private glyph IDs in semantic responses. Keep original
+UTF-8 for raw/copy/history and skip substitutions in inline-code and
+preformatted rows.
+
+Use `guest/gerard-emoji-runtime.tar.gz` as the read-only 9P asset, not the large
+source kit: `chat.rc` extracts it to
+`$home/nueve/gerard-emoji-runtime/gerard-emoji` unless the install marker is
+present. It writes that marker only after `gunzip | tar x` succeeds, so an
+interrupted extraction is completed on the next startup. This dedicated runtime
+path avoids replacing an extracted source kit.
+This lets an already-open client enable rendering when
+the next response arrives after installation: the viewer retries initialization
+once for that response, rather than parsing the 570 KiB catalog on every paint.
+The payload includes OpenMoji/Unicode and Noto OFL notices. Check its gzip/tar
+integrity and catalog/font provenance before changing it. The font may increase
+line height on displays whose base fixed font is shorter; code art retains normal
+fixed-font metrics.
+
+The reproducible local generation command used the extracted source kit and
+SHA256-verified inputs from its `sources.lock.json`:
+
+```sh
+/tmp/gerard-emoji-build-venv/bin/python \
+  /tmp/gerard-emoji-kit/gerard-emoji/tools/build.py \
+  --svg-zip /tmp/gerard-emoji-build-cache/openmoji-svg-black.zip \
+  --font /tmp/gerard-emoji-build-cache/NotoEmoji.ttf \
+  --local-font-out /tmp/gerard-emoji-local-overlay-16full --sizes 16 48
+```
+
+The generated catalog was compared byte-for-byte with the kit catalog before
+packaging. The runtime archive contains only `icons/16/k8`, `fonts/16`, the
+catalog and required license/attribution files; it is not a font download or a
+general source/build environment.
+
+No live guest installation, C compilation, or rio visual verification is claimed
+by package/source inspection alone. After serving a new asset manifest, restart
+the host process; restart/rebuild the native client to load changed renderer code.
+
+## 2026-10-26: Backend switching confirmation in Gerard
+
+Keep the host's backend/history invariant authoritative. The graphical client
+first issues the normal backend write; only the specific host rejection
+`reset the conversation before switching backend` opens the modal. Unknown
+names, active cleanup and unrelated errors therefore never trigger a destructive
+reset prompt. Confirm queues the existing `/reset` followed by `/backend NAME`
+in one small framed pipe write; cancel leaves the rejected host state untouched.
+The host independently validates the name and rechecks idle/writer/history for
+each operation. An incomplete pipe write is reported as uncertain and never
+automatically retried. Local scrollback is intentionally preserved after model
+context reset.
+
+This UI change is in `guest/viewer.c`; the legacy console flow remains explicit.
+Automated suite and real 9front compilation/interaction were not run here. Use
+the updated `chat.rc` build and visually verify the modal, then exercise Cancel
+and Confirm with an established conversation, an unknown backend and a busy
+request. `VALIDATION.md` records only the evidence actually obtained.
+
+# 2026-10-26: Select and explicitly run displayed Gerard commands
+
+Keep rendered Markdown separate from actions. Only code fences explicitly tagged
+`rc` receive Run/Window controls; showing or copying the text never runs it. The
+viewer sends the click through a typed frame bit, not a magic string in composer
+text, so pasted/user/model text cannot impersonate that UI event. Both modes use
+the existing per-conversation `/resources/workspace/ctl` endpoint and host-owned
+workspace limits. Capture mode reports guest stdout/stderr/exit status; Window
+mode reports launch acknowledgment and leaves an interactive guest process
+running under its existing capacity reservation. Neither is proof of a requested
+file or graphical effect. Ctrl-C abandons only the capture wait, so inspect job
+state/effects before retrying.
+
+Button-1 drag selects the text as drawn, and button 2 → Copy selection to snarf
+writes that display text to `/dev/snarf`; Copy latest raw remains byte-exact and
+includes Markdown syntax. For a manual check after the guest source assets are
+served and rebuilt, run `rc /usr/glenda/bin/gerard`, submit a response containing
+both ordinary prose and an explicitly labeled rc fence, drag across lines, use button 2 → Copy
+selection to snarf, then paste into a guest editor. Click Run on a harmless block
+such as `echo gerard-click-proof`; check the runtime notice. Click Window on a
+bounded interactive command such as `winwatch` and confirm chat remains usable.
+
+Implementation references: `guest/markdown.c` tags executable display regions;
+`guest/viewer.c` owns selection and click controls; `guest/surface.c` frames the
+internal typed event; `guest/client.c` writes/polls the host-configured workspace
+resource. This entry documents the source design, not a live test: compile and
+human rio verification remain pending until recorded separately in
+`VALIDATION.md`.

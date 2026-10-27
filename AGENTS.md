@@ -40,6 +40,14 @@ before changing transport, backend, startup, or guest integration. Read
   separate from rendering and animation; never alter host history to style text.
 - Keep prose/list rows wrappable in the narrow chat panel. Adjacent hard lines
   alone are not preformatting evidence; preserve code/ASCII alignment and raw bytes.
+- Drawn history supports button-1 drag selection and button-2 copy-selection to
+  `/dev/snarf`; exact raw-response copy remains separate. Only a human click on
+  a labeled control for a fenced `rc` block may dispatch it, through the existing
+  per-conversation `resources/workspace/ctl` 9P interface. Never execute from
+  rendering, model text alone, Debian shell, or console input injection. Capture
+  reports bounded guest output/status; Window reports launch acknowledgment
+  only. Ctrl-C abandons capture wait but does not stop the guest job or release
+  its capacity.
 - For an extra test client, mount the running server explicitly in the launching
   shell; do not assume `/n/nueve-setup` exists in that process namespace.
 - Rebuild/relaunch the native client after parser/viewer changes. New served build

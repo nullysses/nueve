@@ -18,6 +18,23 @@ srv -n $address $service /n/agent
 if(! ~ $status '')
 	exit $status
 rm /srv/$service
+# Install the read-only Gerard emoji runtime bundle into the dedicated guest
+# workspace directory. This includes the locally generated Noto Emoji fonts.
+if(! test -e $home/nueve/gerard-emoji-runtime/.installed){
+	if(! mkdir -p $home/nueve/gerard-emoji-runtime)
+		exit emoji-directory
+	cd $home/nueve/gerard-emoji-runtime
+	if(! ~ $status '')
+		exit emoji-directory
+	gunzip < /n/agent/gerard-emoji-runtime.tar.gz | tar x
+	if(! ~ $status ''){
+		echo 'Gerard emoji assets could not be installed; workspace left available.'
+		exit emoji-install
+	}
+	echo 'runtime-v1' > $home/nueve/gerard-emoji-runtime/.installed
+	if(! ~ $status '')
+		exit emoji-marker
+}
 work=/tmp/gerard.$pid
 mkdir $work
 if(! ~ $status '')
@@ -28,7 +45,7 @@ if(! ~ $status '')
 cp /n/agent/windows.c $work/windows.c
 if(! ~ $status '')
 	exit $status
-for(source in surface.c surface.h viewer.c markdown.c markdown.h viewstate.c viewstate.h workspace.c workspace.h workspace-client.c workspace-setup.rc){
+for(source in surface.c surface.h viewer.c markdown.c markdown.h viewstate.c viewstate.h emoji.c emoji.h emoji-license.txt workspace.c workspace.h workspace-client.c workspace-setup.rc){
 	cp /n/agent/$source $work/$source
 	if(! ~ $status '')
 		exit $status
@@ -48,7 +65,7 @@ case *
 	echo unsupported architecture: $objtype
 	exit architecture
 }
-$cc windows.c && $cc workspace.c && $ld -o workspace workspace.$obj windows.$obj && $cc gerard.c && $cc workspace-client.c && $cc surface.c && $cc viewer.c && $cc markdown.c && $cc viewstate.c && $ld -o gerard gerard.$obj windows.$obj surface.$obj workspace-client.$obj viewer.$obj markdown.$obj viewstate.$obj
+$cc windows.c && $cc workspace.c && $ld -o workspace workspace.$obj windows.$obj && $cc gerard.c && $cc workspace-client.c && $cc surface.c && $cc viewer.c && $cc markdown.c && $cc viewstate.c && $cc emoji.c && $ld -o gerard gerard.$obj windows.$obj surface.$obj workspace-client.$obj viewer.$obj markdown.$obj viewstate.$obj emoji.$obj
 if(! ~ $status '')
 	exit $status
 # Keep failed startup diagnostics visible instead of losing the native window.

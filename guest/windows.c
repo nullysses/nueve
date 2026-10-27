@@ -77,7 +77,7 @@ verifytext(char *text, int length)
 }
 
 static void
-windowchild(int reply, char *wsys, int width, int height, int show, char *text, int length)
+windowchild(int reply, char *wsys, int width, int height, int show, char *text, int length, char *label)
 {
 	char spec[160], fdpath[40], id[32], *idfields[2];
 	int srv, fd, n, out, winid;
@@ -133,7 +133,7 @@ windowchild(int reply, char *wsys, int width, int height, int show, char *text, 
 			childfailure(reply, "verify displayed text");
 		fd = open("/dev/label", OWRITE);
 		if(fd >= 0){
-			write(fd, "nueve text", 10);
+			writeall(fd, label, strlen(label));
 			close(fd);
 		}
 	}
@@ -145,7 +145,7 @@ windowchild(int reply, char *wsys, int width, int height, int show, char *text, 
 }
 
 static int
-createwindow(char *wsys, int width, int height, int show, char *text, int length, char *result, int size)
+createwindow(char *wsys, int width, int height, int show, char *text, int length, char *label, char *result, int size)
 {
 	int p[2], pid, n, off;
 	char buf[512], *newline;
@@ -157,7 +157,7 @@ createwindow(char *wsys, int width, int height, int show, char *text, int length
 	pid = rfork(RFPROC|RFFDG|RFNAMEG|RFENVG|RFNOTEG|RFNOWAIT);
 	if(pid == 0){
 		close(p[0]);
-		windowchild(p[1], wsys, width, height, show, text, length);
+		windowchild(p[1], wsys, width, height, show, text, length, label);
 		exits("unexpected child return");
 	}
 	close(p[1]);
@@ -187,6 +187,29 @@ createwindow(char *wsys, int width, int height, int show, char *text, int length
 	snprint(result, size, "error %s", expired ? "guest window operation timed out; outcome unknown" :
 		(buf[0] ? buf : "guest child exited before reporting readiness"));
 	return -1;
+}
+
+/* Show bounded, already-captured guest command output in a separate native
+ * rio window. This does not put stdout/stderr into Gerard's chat history. */
+int
+guestoutputwindow(char *text, int length, char *result, int size)
+{
+	char *wsys;
+	int n;
+
+	if(text == nil || length < 0 || length > 65536 || memchr(text, 0, length) != nil){
+		snprint(result, size, "error invalid result text");
+		return -1;
+	}
+	wsys = getenv("wsys");
+	if(wsys == nil || strncmp(wsys, "/srv/rio.", 9) != 0){
+		free(wsys);
+		snprint(result, size, "error no selected rio service");
+		return -1;
+	}
+	n = createwindow(wsys, 0, 0, 1, text, length, "Gerard command result", result, size);
+	free(wsys);
+	return n;
 }
 
 void
@@ -233,7 +256,7 @@ runwindows(int channel)
 			free(text);
 			break;
 		}
-		createwindow(wsys, width, height, show, text, length, result, sizeof result);
+		createwindow(wsys, width, height, show, text, length, "nueve text", result, sizeof result);
 		free(text);
 		for(i = 0; result[i]; i++)
 			if(result[i] == '\n' || result[i] == '\r')
