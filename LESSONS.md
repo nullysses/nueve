@@ -1870,3 +1870,17 @@ internal typed event; `guest/client.c` writes/polls the host-configured workspac
 resource. This entry documents the source design, not a live test: compile and
 human rio verification remain pending until recorded separately in
 `VALIDATION.md`.
+
+# 2026-10-27: Do not read the frozen workspace snapshot in startup settings
+
+The startup selector's emoji initialization used to read
+`/CONVERSATION/workspace-config` to locate the icon bundle. The host deliberately
+freezes network/audio/plumbing choices when that snapshot is read, so clicking
+Apply afterward returned a truthful “write failed/unknown” even though the
+checkbox looked editable. Keep startup rendering on the default
+`/usr/glenda/nueve/gerard-emoji-runtime/gerard-emoji` path; resolve
+`workspace-config` only after the choice is committed. To confirm the host side,
+read the 9P `network`/`audio`/`plumbing`/capabilities files, write one `on` value
+to a disposable conversation's `network`, and read it back before reading
+`workspace-config`. The fixed selector call is in `guest/viewer.c`; never infer
+that a setting write succeeded from the dialog or model text alone.

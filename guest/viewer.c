@@ -154,21 +154,27 @@ emojiimage(Emoji *entry)
 }
 
 static void
-emojiinit(char *root, char *id)
+emojiinit(char *root, char *id, int readconfig)
 {
 	char file[600], config[4096], fontpath[600], *fields[8];
 	int fd,n;
 	if(emojidb!=nil)
 		return;
 	strecpy(emojiroot,emojiroot+sizeof emojiroot,"/usr/glenda/nueve/gerard-emoji-runtime/gerard-emoji");
-	snprint(file,sizeof file,"%s/%s/workspace-config",root,id);
-	fd=open(file,OREAD);
-	if(fd>=0){
-		n=readn(fd,config,sizeof config-1);close(fd);
-		if(n>0){
-			config[n]=0;
-			if(tokenize(config,fields,nelem(fields))>=4 && fields[3][0]=='/')
-				snprint(emojiroot,sizeof emojiroot,"%s/gerard-emoji-runtime/gerard-emoji",fields[3]);
+	/* Reading workspace-config freezes startup permissions. The startup
+	 * selector must render before those permissions are written, so use the
+	 * known default asset path there. Established views may use the selected
+	 * workspace path. */
+	if(readconfig){
+		snprint(file,sizeof file,"%s/%s/workspace-config",root,id);
+		fd=open(file,OREAD);
+		if(fd>=0){
+			n=readn(fd,config,sizeof config-1);close(fd);
+			if(n>0){
+				config[n]=0;
+				if(tokenize(config,fields,nelem(fields))>=4 && fields[3][0]=='/')
+					snprint(emojiroot,sizeof emojiroot,"%s/gerard-emoji-runtime/gerard-emoji",fields[3]);
+			}
 		}
 	}
 	emojidb=emojiopen(emojiroot);
@@ -462,7 +468,7 @@ refresh(void)
    if(s){
     /* The kit may have been installed after this client started. Retry once
      * for a completed response, not on every animation/paint tick. */
-    emojiinit(mountroot,conversation);
+    emojiinit(mountroot,conversation,1);
     if(emojifont!=nil && emojifont->height+3>lh)lh=emojifont->height+3;
     free(raw);raw=s;appendtext("Assistant",0,MdHeading);
     appendtext(raw,literal,-1);
@@ -704,7 +710,7 @@ responseviewer(char *dir, char *root, char *id, int ready, int parent, int input
  if(stringwidth(fixed,"i")!=stringwidth(fixed,"W")){
   fprint(2,"Gerard needs a fixed-width response font\n");write(ready,"0",1);close(ready);exits("font");
  }
-	emojiinit(root,id);
+	emojiinit(root,id,1);
  ink=display->black;
  blue=allocimage(display,Rect(0,0,1,1),screen->chan,1,0x174b80ff);
  muted=allocimage(display,Rect(0,0,1,1),screen->chan,1,0x555555ff);
@@ -887,7 +893,7 @@ gerardsettings(char *root, char *id, int startup)
    if(n){value[n]=0;snprint(settingdeadline,sizeof settingdeadline,"%s seconds",value);}}
  }
  if(newwindow("-dx 620 -dy 330")<0 || initdraw(nil,nil,"Gerard — settings")<0){write(p[1],"E",1);close(p[1]);exits("settings draw");}
-	emojiinit(root,id);
+ emojiinit(root,id,!startup);
  einit(Emouse|Ekeyboard);oldbuttons=0;settingspaint();
  for(;;){
   n=event(&e);apply=cancel=0;

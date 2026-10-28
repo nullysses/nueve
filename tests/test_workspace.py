@@ -326,6 +326,13 @@ class WorkspaceWireTests(unittest.IsolatedAsyncioTestCase):
         self.agent.workspaces=broker
         sid=(await asyncio.to_thread(self.client.get,'clone')).decode().strip()
         other=(await asyncio.to_thread(self.client.get,'clone')).decode().strip()
+        # This is the settings dialog's read-only discovery sequence. In
+        # particular, it must not fetch workspace-config: that snapshot
+        # deliberately freezes the startup choices.
+        await asyncio.to_thread(self.client.get,f'{sid}/backend')
+        await asyncio.to_thread(self.client.get,f'{sid}/capabilities')
+        await asyncio.to_thread(self.client.get,f'{sid}/audio')
+        await asyncio.to_thread(self.client.get,f'{sid}/plumbing')
         self.assertEqual(await asyncio.to_thread(self.client.get,f'{sid}/network'),b'optional off\n')
         await asyncio.to_thread(self.client.put,f'{sid}/network',b'on')
         self.assertEqual(await asyncio.to_thread(self.client.get,f'{sid}/network'),b'optional on\n')

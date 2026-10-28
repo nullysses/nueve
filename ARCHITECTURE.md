@@ -675,10 +675,14 @@ streaming, or packaging layer is added.
 `gerardsettings` runs a native libdraw/libevent dialog in its own child namespace
 and note group before workspace creation. It reads trusted `network`, `audio`,
 `plumbing`, `backend` and capability files. Only complete startup records permit
-checkboxes. The bundled emoji renderer draws 🌐, 🔊 and 🔗 beside the textual
-network, audio and plumbing labels; the icons are presentation only. Apply writes
-exact on/off values before the existing configuration freeze. Cancel closes the
-unstarted conversation. Unknown writes are not retried.
+checkboxes. It must not read `workspace-config` while startup choices are being
+edited: that file is a frozen launch snapshot, and reading it commits the
+current choices. The startup dialog therefore uses the known default emoji
+asset path; established views may resolve the selected workspace path. The
+bundled emoji renderer draws 🌐, 🔊 and 🔗 beside the textual network, audio and
+plumbing labels; the icons are presentation only. Apply writes exact on/off
+values before the existing configuration freeze. Cancel closes the unstarted
+conversation. Unknown writes are not retried.
 `/settings` opens a read-only current-workspace view. The dialog does not grant
 model tools access to startup policy or hot-enable frozen permissions. Backend and
 host deadline information are displayed; existing backend commands still apply.

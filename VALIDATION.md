@@ -1486,3 +1486,26 @@ the specific permission and show the 9P error or short-write count; it still
 blocks further Apply attempts after an uncertain write. This is diagnostic
 improvement, not a confirmed repair of that lost attempt. No guest rebuild or
 live retry was performed.
+
+### Startup network-choice write failure — 2026-10-27
+
+Reproduced the host protocol independently with a disposable conversation on
+5645: initial `optional off`, one `on` write returned 2 bytes, and a separate
+read returned `optional on`. The host mount and server were present. Source
+inspection found the native startup dialog called `emojiinit`, which read
+`workspace-config`; that read intentionally freezes launch choices before the
+user presses Apply. Changed startup emoji initialization to use the established
+default asset path without reading the frozen snapshot. Established/current
+workspace views still resolve assets from `workspace-config`. Added a regression
+check for that startup call and extended the 9P selection test to read all other
+settings/capability discovery files before writing network. Both focused tests
+passed; `git diff --check` passed. Restarted the exact 5645
+agent process after confirming it had no active conversations, then read
+`viewer.c` over live 9P and confirmed it contains the startup fix. The guest has
+not rebuilt/launched that source, so there is no live rio confirmation. The full
+suite was attempted
+twice and exits with signal 11 in the pre-existing Markdown parser test
+`test_code_ascii_spacing_tabs_blank_lines_and_html_are_inert`, at
+`ctypes.string_at` in `tests/test_gerard.py:101`; it fails before the new
+settings check in discovery order. This change does not touch the Markdown
+parser.

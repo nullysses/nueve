@@ -79,6 +79,16 @@ class GerardTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
+    def test_startup_settings_do_not_read_freezing_workspace_config_for_emoji(self):
+        source=(ROOT/'guest/viewer.c').read_text()
+        self.assertIn('emojiinit(root,id,!startup);',source)
+        start=source.index('emojiinit(char *root, char *id, int readconfig)')
+        end=source.index('\nstatic void\nsettingspaint',start)
+        initializer=source[start:end]
+        self.assertIn('if(readconfig){',initializer)
+        self.assertIn('"%s/%s/workspace-config",root,id',initializer)
+        self.assertIn('Reading workspace-config freezes startup permissions.',initializer)
+
     def parse(self, text, literal=False):
         buf = ctypes.create_string_buffer(text.encode())
         original = bytes(buf)
