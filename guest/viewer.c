@@ -800,12 +800,12 @@ responseviewer(char *dir, char *root, char *id, int ready, int parent, int input
 }
 
 /* Human-only startup configuration. No model tool or shell command path. */
-static char *settingnames[]={"network","audio","plumbing"};
-static char *settinglabels[]={"Guest networking","Audio I/O and mixer","Shared plumbing"};
-static char *settingicons[]={"1F310","1F50A","1F517"};
-static int settingon[3], settingoriginal[3], settingoptional[3], settingstartup;
-static char settingpolicy[3][32], settingbackend[64], settingdeadline[64], settingerror[192];
-static Rectangle settingrows[3], settingapply;
+static char *settingnames[]={"network","audio","plumbing","vision","sources"};
+static char *settinglabels[]={"Guest networking","Audio I/O and mixer","Shared plumbing","Visual input","Plan 9 sources (read-only)"};
+static char *settingicons[]={"1F310","1F50A","1F517","1F441","1F4DA"};
+static int settingon[5], settingoriginal[5], settingoptional[5], settingstartup;
+static char settingpolicy[5][32], settingbackend[64], settingdeadline[64], settingerror[192];
+static Rectangle settingrows[5], settingapply;
 
 /* Draw the settings symbols with the same bundled emoji assets as chat text.
  * Keep the full textual choice beside each icon, including when the bundle is
@@ -839,17 +839,17 @@ settingspaint(void)
  int i,y,x;char text[256];
  draw(screen,screen->r,display->white,nil,ZP);
  string(screen,addpt(screen->r.min,Pt(12,10)),display->black,ZP,font,settingstartup?"Gerard — new workspace settings":"Gerard — current workspace settings");
- for(i=0;i<3;i++){
+ for(i=0;i<5;i++){
   y=screen->r.min.y+48+i*36;
   settingrows[i]=Rect(screen->r.min.x+10,y,screen->r.max.x-10,y+30);
   snprint(text,sizeof text,"[%s] %s: %s%s",settingon[i]?"x":" ",settinglabels[i],settingpolicy[i],settingstartup&&settingoptional[i]?" (click to change)":" (fixed)");
   x=settingicon(i,Pt(settingrows[i].min.x+4,y+7));
   string(screen,Pt(settingrows[i].min.x+4+x,y+5),display->black,ZP,font,text);
  }
- snprint(text,sizeof text,"Backend: %s",settingbackend);string(screen,addpt(screen->r.min,Pt(14,166)),display->black,ZP,font,text);
- snprint(text,sizeof text,"Task deadline: %s (host setting)",settingdeadline);string(screen,addpt(screen->r.min,Pt(14,190)),display->black,ZP,font,text);
- string(screen,addpt(screen->r.min,Pt(14,214)),display->black,ZP,font,settingerror[0]?settingerror:settingstartup?"Plumbing shares the launching desktop's routing rules.":"Open a new workspace to change startup permissions.");
- settingapply=Rect(screen->r.min.x+12,screen->r.min.y+248,screen->r.max.x-12,screen->r.min.y+280);
+ snprint(text,sizeof text,"Backend: %s",settingbackend);string(screen,addpt(screen->r.min,Pt(14,238)),display->black,ZP,font,text);
+ snprint(text,sizeof text,"Task deadline: %s (host setting)",settingdeadline);string(screen,addpt(screen->r.min,Pt(14,262)),display->black,ZP,font,text);
+ string(screen,addpt(screen->r.min,Pt(14,286)),display->black,ZP,font,settingerror[0]?settingerror:settingstartup?"Visual input sends bounded guest PNGs to a model that supports images.":"Open a new workspace to change startup permissions.");
+ settingapply=Rect(screen->r.min.x+12,screen->r.min.y+320,screen->r.max.x-12,screen->r.min.y+352);
  draw(screen,settingapply,display->black,nil,ZP);
  string(screen,addpt(settingapply.min,Pt(8,6)),display->white,ZP,font,settingstartup?"Start workspace (Enter); Esc cancels":"Close (Enter/Esc); backend: /backend NAME");
  flushimage(display,1);
@@ -877,7 +877,7 @@ gerardsettings(char *root, char *id, int startup)
   return n==1 && result=='1'?1:n==1 && result=='E'?-1:0;
  }
  close(p[0]);alarm(0);notify(settingsnote);settingsactive=1;settingstartup=startup;
- for(i=0;i<3;i++){
+ for(i=0;i<5;i++){
   strcpy(settingpolicy[i],"unavailable");
   if(settingread(root,id,settingnames[i],buf,sizeof buf)>0 && viewchoice(buf,settingpolicy[i],&settingon[i])==0){
    settingoriginal[i]=settingon[i];settingoptional[i]=!strcmp(settingpolicy[i],"optional");
@@ -892,7 +892,7 @@ gerardsettings(char *root, char *id, int startup)
   else{n=0;while(n<32 && ((value[n]>='0' && value[n]<='9') || value[n]=='.' || value[n]=='e' || value[n]=='E' || value[n]=='+' || value[n]=='-'))n++;
    if(n){value[n]=0;snprint(settingdeadline,sizeof settingdeadline,"%s seconds",value);}}
  }
- if(newwindow("-dx 620 -dy 330")<0 || initdraw(nil,nil,"Gerard — settings")<0){write(p[1],"E",1);close(p[1]);exits("settings draw");}
+ if(newwindow("-dx 620 -dy 396")<0 || initdraw(nil,nil,"Gerard — settings")<0){write(p[1],"E",1);close(p[1]);exits("settings draw");}
  emojiinit(root,id,!startup);
  einit(Emouse|Ekeyboard);oldbuttons=0;settingspaint();
  for(;;){
@@ -900,17 +900,17 @@ gerardsettings(char *root, char *id, int startup)
   if(n==Ekeyboard){
    if(e.kbdc=='\n' && !settingerror[0])apply=1;
    if(e.kbdc==0x1b)cancel=1;
-   if(startup && (i=e.kbdc=='n'?0:e.kbdc=='a'?1:e.kbdc=='p'?2:-1)>=0 && settingoptional[i])settingon[i]=!settingon[i];
+   if(startup && (i=e.kbdc=='n'?0:e.kbdc=='a'?1:e.kbdc=='p'?2:e.kbdc=='v'?3:e.kbdc=='s'?4:-1)>=0 && settingoptional[i])settingon[i]=!settingon[i];
   }else if(n==Emouse){
    if((e.mouse.buttons&1) && !(oldbuttons&1)){
-    for(i=0;i<3;i++)if(startup && settingoptional[i] && ptinrect(e.mouse.xy,settingrows[i]))settingon[i]=!settingon[i];
+    for(i=0;i<5;i++)if(startup && settingoptional[i] && ptinrect(e.mouse.xy,settingrows[i]))settingon[i]=!settingon[i];
     if(ptinrect(e.mouse.xy,settingapply) && !settingerror[0])apply=1;
    }
    oldbuttons=e.mouse.buttons;
   }
   if(cancel || apply){
    result=apply?'1':'0';
-   if(apply && startup)for(i=0;i<3;i++)if(settingoptional[i] && settingon[i]!=settingoriginal[i]){
+   if(apply && startup)for(i=0;i<5;i++)if(settingoptional[i] && settingon[i]!=settingoriginal[i]){
     snprint(file,sizeof file,"%s/%s/%s",root,id,settingnames[i]);
     alarm(5000);fd=open(file,OWRITE);value=settingon[i]?"on":"off";
     wrote=fd<0?-1:write(fd,value,strlen(value));

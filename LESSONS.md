@@ -1884,3 +1884,28 @@ read the 9P `network`/`audio`/`plumbing`/capabilities files, write one `on` valu
 to a disposable conversation's `network`, and read it back before reading
 `workspace-config`. The fixed selector call is in `guest/viewer.c`; never infer
 that a setting write succeeded from the dialog or model text alone.
+
+# 2026-10-28: Model visual input is a startup choice
+
+Keep optional model image input in the human startup selector, separate from
+guest audio/device permissions. The host owns the `/vision` selection; it must be
+written before conversation history or the workspace launch snapshot freezes
+settings. Use `--vision-policy disabled` to remove the option for a deployment.
+Apply it to each inference through context-local state: omit Qwen's image tool
+when off and pass Codex CLI `--disable view_image`; enable only when the host
+selection and backend configuration allow it. This avoids changing a shared
+backend instance when conversations choose different settings. Reset and backend
+switching preserve the startup choice. Capability metadata describes current
+availability; it must not claim that Codex model-level image support was
+verified just because the installed CLI exposes the feature.
+
+# 2026-10-28: Expose sources separately from manuals
+
+Bounded namespaces already project `/sys/man`; they do not imply source access.
+The trusted `sources on` launch record now selects `/sys/src` through the same
+`readonly` (`srvfs -R`) helper in `guest/workspace-setup.rc`. Keep this default
+off and freeze it with the other namespace choices. Source lookup uses guest
+execution at `/sys/src/cmd/acme` or `/sys/src/cmd/rio` when installed; a Debian
+pathname or historical export is not evidence those guest sources exist. The
+workspace protocol regression test verifies the on/off record and retention;
+actual guest mounting and compiler/UI behavior still require guest validation.

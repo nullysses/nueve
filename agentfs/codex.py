@@ -14,7 +14,7 @@ from .protocol import MAX_RESPONSE
 from .registry import guest_capabilities
 from .guestfiles import MAX_ARTIFACT
 from .resources import current_resources, drain_resources
-from .policy import Policy, Budgets
+from .policy import Policy, Budgets, current_vision
 
 MAX_STDOUT = MAX_RESPONSE - 1  # protocol adds a trailing newline
 MAX_STDERR = 65536
@@ -83,6 +83,11 @@ class Codex:
                        "Your native file tools are read-only. No guest subtree is configured; "
                        "do not claim you can inspect or edit the guest filesystem.")
         environment += '\n' + self.policy.instructions(self.budgets, native=True)
+        vision_enabled = current_vision.get()
+        if self.files and vision_enabled is False:
+            environment += "\nHost-selected visual input is off for this conversation. Codex view_image is disabled for this invocation; do not claim to inspect pixels. "
+        elif self.files and vision_enabled is True:
+            environment += "\nHost-selected visual input is on for this conversation. Codex view_image is enabled; inspect only authorized guest-workspace images and do not claim visual inspection without a successful tool result. "
         environment += ("\n" + self.resources.instructions(self.policy.mode) +
                         " Use the configured nueve MCP resource_* tools for namespace I/O; "
                         "native document editing/redirection is not the control interface."
@@ -103,6 +108,8 @@ class Codex:
                 "--sandbox", "workspace-write" if self.files else "read-only", "--cd", self.workdir,
                 "--skip-git-repo-check", "--color", "never",
                 "-c", 'approval_policy="never"', "-c", 'web_search="disabled"']
+        if vision_enabled is not None:
+            argv += ["--enable" if vision_enabled else "--disable", "view_image"]
         if self.files:
             argv += ["-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
                      "-c", "sandbox_workspace_write.exclude_slash_tmp=true",

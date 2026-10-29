@@ -6,6 +6,7 @@ import re
 import threading
 
 current_report = ContextVar('nueve_turn_report', default=None)
+current_vision = ContextVar('nueve_vision_enabled', default=None)
 MUTATIONS = frozenset(('guest_write', 'guest_edit', 'guest_mkdir', 'resource_write',
                        'window_open', 'window_show_file'))
 

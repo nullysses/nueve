@@ -14,6 +14,7 @@ from unittest.mock import patch
 from agentfs.backends import Codex
 from agentfs.ninep import serve
 from agentfs.protocol import Agent
+from agentfs.policy import current_vision
 from tools.p9client import Client
 
 
@@ -99,6 +100,20 @@ class CodexTests(unittest.TestCase):
         self.assertNotEqual(records[0]["pid"], records[1]["pid"])
         self.assertFalse((self.fake.workdir / "injected").exists())
         self.assert_reaped(*(r["pid"] for r in records))
+
+    def test_startup_vision_choice_controls_codex_view_image_feature(self):
+        backend=self.fake.backend('''
+            from pathlib import Path
+            Path("vision-invocations.jsonl").open("a").write(json.dumps({"argv":sys.argv[1:],"prompt":sys.stdin.read()})+"\\n")
+            print("done")
+        ''')
+        for enabled,flag in ((False,'--disable'),(True,'--enable')):
+            token=current_vision.set(enabled)
+            try:backend.chat([{'role':'user','content':'inspect the guest capture'}])
+            finally:current_vision.reset(token)
+        calls=[json.loads(line) for line in (self.fake.workdir/'vision-invocations.jsonl').read_text().splitlines()]
+        for call,flag in zip(calls,('--disable','--enable')):
+            self.assertEqual(call['argv'][call['argv'].index(flag)+1],'view_image')
 
     def test_missing_cli_and_explicit_workdir(self):
         backend = Codex(str(self.fake.workdir), str(self.fake.root / "missing"))

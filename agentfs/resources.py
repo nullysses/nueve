@@ -246,7 +246,7 @@ class ResourceScope:
 
     def catalog(self):
         return [{"name": name, **resource.describe(),
-                 **({'networking': self.workspace.networking(), 'audio': self.workspace.audio(), 'plumbing': self.workspace.plumbing()} if name == 'workspace' and self.workspace else {}),
+                 **({'networking': self.workspace.networking(), 'audio': self.workspace.audio(), 'plumbing': self.workspace.plumbing(), 'sources': self.workspace.sources()} if name == 'workspace' and self.workspace else {}),
                  "available": resource.available(self),
                  "control_path": f"/{self.sid}/resources/{name}/ctl", "control_readable": False,
                  "control_writable": True, "status_path": f"/{self.sid}/resources/{name}/status",
@@ -356,6 +356,7 @@ class ResourceTools:
                 f"Guest networking: {workspace.networking()['selection']} (chosen at workspace startup; tool calls cannot change it). "
                 "When on in bounded mode, /mnt/web is provided by native webfs in each selected launch namespace for clients such as mothra/hget; it does not share an outer browser session. "
                 f"Guest audio: {workspace.audio()['selection']} (chosen at startup or explicitly mapped by host; does not prove working hardware). "
+                f"Installed Plan 9 sources: {workspace.sources()['selection']}; when selected in bounded mode, /sys/src is read-only, including acme/rio sources when installed. Manuals remain at /sys/man. Use guest execution to inspect these guest paths, not Debian paths. "
                 f"Guest plumbing: {workspace.plumbing()['selection']}; when enabled, /mnt/plumb shares the launching plumber and its routing rules. Sending a message is not proof that a destination opened, or that it opened in this workspace. "
                 "Audio is shared hardware: report actual device/write errors and bytes/status, not that someone heard sound. Do not capture audio merely to verify access. "
                 "Installed architecture link libraries are read-only in the guest namespace. Compile/link Plan 9 code with guest compilers through this workspace, not Debian commands. "

@@ -23,8 +23,11 @@ class WorkspaceConfig:
     network_policy: str = 'optional'
     audio_policy: str = 'optional'
     plumbing_policy: str = 'optional'
+    sources_policy: str = 'optional'
 
     def __post_init__(self):
+        if self.sources_policy not in ("optional", "disabled"):
+            raise ValueError("guest sources policy must be optional or disabled")
         if self.plumbing_policy not in ('optional', 'disabled'):
             raise ValueError('guest plumbing policy must be optional or disabled')
         if self.audio_policy not in ('optional', 'disabled'):
@@ -71,6 +74,8 @@ class WorkspaceConfig:
                 'network_policy': 'inherited' if self.mode == 'full' else self.network_policy,
                 'audio_policy': 'inherited' if self.mode == 'full' else self.audio_policy,
                 'plumbing_policy': 'inherited' if self.mode == 'full' else self.plumbing_policy,
+                'sources_policy': 'inherited' if self.mode == 'full' else self.sources_policy,
+                'read_only_game_data': '/sys/games/lib (when installed)',
                 'read_only_link_libraries': ['/amd64/lib (when installed)', '/386/lib (when installed)'],
                 'command_policy': 'general rc commands and installed programs within the selected namespace; no per-program allowlist',
                 'filesystem': {'persistent_writes': self.cwd if self.mode == 'bounded' else 'chosen guest identity permissions',
@@ -110,6 +115,7 @@ class WorkspaceChannel:
         self.network_enabled = False
         self.audio_enabled = False
         self.plumbing_enabled = False
+        self.sources_enabled = False
         self.config_frozen = False
         self.changed = asyncio.Event()
         self.jobs = {}
@@ -124,7 +130,8 @@ class WorkspaceChannel:
                 ''.join(f'service {access} {source} {dest}\n' for source, dest, access in c.services) +
                 ('network on\n' if self.network_enabled else '') +
                 ('audio on\n' if self.audio_enabled else '') +
-                ('plumbing on\n' if self.plumbing_enabled else '')).encode()
+                ('plumbing on\n' if self.plumbing_enabled else '') +
+                ('sources on\n' if self.sources_enabled else '')).encode()
 
     def networking(self):
         policy = 'inherited' if self.broker.config.mode == 'full' else self.broker.config.network_policy
@@ -171,6 +178,26 @@ class WorkspaceChannel:
         if enabled and self.broker.config.plumbing_policy == 'disabled':
             raise ValueError('guest plumbing is disabled by host configuration')
         self.plumbing_enabled = enabled
+
+    def sources(self):
+        inherited = self.broker.config.mode == 'full'
+        enabled = inherited or self.sources_enabled
+        return {'policy': 'inherited' if inherited else self.broker.config.sources_policy,
+                'selection': 'inherited' if inherited else 'on' if enabled else 'off',
+                'enabled': enabled, 'paths': ['/sys/src'] if enabled else [],
+                'access': 'inherited identity permissions' if inherited else 'read-only',
+                'scope': 'installed guest sources, including acme and rio when installed'}
+
+    def select_sources(self, enabled):
+        if type(enabled) is not bool:
+            raise ValueError('sources selection requires on or off')
+        if self.config_frozen or self.owner or self.ready or self.lost or self.closed or self.jobs or self.pending:
+            raise ValueError('sources is a startup choice; open a new workspace to change it')
+        if self.broker.config.mode == 'full':
+            raise ValueError('full guest mode inherits sources')
+        if enabled and self.broker.config.sources_policy == 'disabled':
+            raise ValueError('guest sources is disabled by host configuration')
+        self.sources_enabled = enabled
 
     def audio(self):
         paths = ('/dev/audio', '/dev/audioctl', '/dev/audiostat', '/dev/volume')
@@ -246,7 +273,7 @@ class WorkspaceChannel:
                 if k in latest:
                     latest[k] = latest[k][:768]
         return {'workspace_id': self.identity, 'available': bool(self.ready and self.owner and not self.lost and not self.closed),
-                'environment': self.broker.config.describe(), 'rio': self.ready, 'networking': self.networking(), 'audio': self.audio(), 'plumbing': self.plumbing(),
+                'environment': self.broker.config.describe(), 'rio': self.ready, 'networking': self.networking(), 'audio': self.audio(), 'plumbing': self.plumbing(), 'sources': self.sources(),
                 'jobs': summaries, 'latest_job': latest,
                 'reserved_jobs': sum((self.identity, j) in self.broker.active for j in self.jobs),
                 'global_reserved_jobs': len(self.broker.active)}

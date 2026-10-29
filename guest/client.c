@@ -347,13 +347,13 @@ main(int argc, char **argv)
 	if(id[n-1] == '\n')
 		id[n-1] = 0;
 	print("Gerard conversation %s; /reset clears history, /quit exits\n", id);
-	print("/backends lists names; /backend shows capabilities; /backend NAME selects; /network shows networking; /audio shows audio\n");
+	print("/backends lists names; /backend shows capabilities; /backend NAME selects; /network, /audio, /vision show startup selections\n");
 	showbackend();
 	Binit(&input,0,OREAD);
 	alarm(0);
  settings=console?-1:gerardsettings(root,id,1);
  if(settings==0){alarm(5000);control("close");exits(nil);}
- if(settings<0 && (choosestartup(&input,"network","networking")<0 || choosestartup(&input,"audio","audio I/O and mixer")<0 || choosestartup(&input,"plumbing","shared plumbing")<0)){
+ if(settings<0 && (choosestartup(&input,"network","networking")<0 || choosestartup(&input,"audio","audio I/O and mixer")<0 || choosestartup(&input,"plumbing","shared plumbing")<0 || choosestartup(&input,"vision","visual input")<0 || choosestartup(&input,"sources","read-only Plan 9 sources")<0)){
   fprint(2,"Gerard workspace selection: %r\n");alarm(5000);control("close");exits("workspace selection failed");
  }
  alarm(15000);
@@ -375,6 +375,7 @@ main(int argc, char **argv)
 		showbackend();
 		print("Guest networking: ");showfile("network",0);
 		print("Guest audio: ");showfile("audio",0);
+		print("Model visual input: ");showfile("vision",0);
 	}
 	startwindows();
 	gui=-1;
@@ -384,7 +385,7 @@ main(int argc, char **argv)
   Bterm(&input);Binit(&input,gui,OREAD);
   surfacequestion(nil);
   print("Gerard conversation %s\n",id);showbackend();
-  print("/reset /backends /backend [NAME] /network /audio /plumbing /settings /quit\n");
+  print("/reset /backends /backend [NAME] /network /audio /plumbing /vision /sources /settings /quit\n");
   surfacefinish();
  }
 	if(workspace>0){
@@ -423,6 +424,16 @@ main(int argc, char **argv)
    print("Shared plumbing is selected when opening a new workspace.\n");
    alarm(0);free(line);continue;
   }
+		if(strcmp(line,"/vision")==0){
+			if(showfile("vision",0)<0)fprint(2,"Gerard visual input: %r\n");
+			print("Visual input is selected at startup and retained across reset/backend changes.\n");
+			alarm(0);free(line);continue;
+		}
+		if(strcmp(line,"/sources")==0){
+			if(showfile("sources",0)<0)fprint(2,"Gerard Plan 9 sources: %r\n");
+			print("Plan 9 source access is selected at startup and retained across reset/backend changes.\n");
+			alarm(0);free(line);continue;
+		}
 		if(strcmp(line, "/backends") == 0){
 			if(showfile("backends", 1) < 0)
 				fprint(2, "Gerard backends: %r\n");

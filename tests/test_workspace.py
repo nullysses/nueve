@@ -138,6 +138,21 @@ class WorkspaceChannelTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(c.broker.active);self.assertIsNone(c.pending)
         self.assertTrue(c.snapshot()['audio']['locked'])
 
+    async def test_sources_host_policy_and_readonly_projection(self):
+        denied=WorkspaceBroker(WorkspaceConfig('bounded','/work',sources_policy='disabled')).channel()
+        with self.assertRaisesRegex(ValueError,'host configuration'):denied.select_sources(True)
+        denied.select_sources(False)
+        with self.assertRaises(ValueError):WorkspaceConfig('bounded','/work',sources_policy='bad')
+        full=WorkspaceBroker(WorkspaceConfig('full','/work')).channel()
+        self.assertEqual(full.sources()['selection'],'inherited')
+        with self.assertRaises(ValueError):full.select_sources(False)
+        from pathlib import Path
+        script=(Path(__file__).resolve().parents[1]/'guest/workspace-setup.rc').read_text()
+        self.assertIn('if(~ $gerard_sources on)',script)
+        self.assertIn('readonly sources /sys/src /sys/src',script)
+        self.assertIn('readonly gamelib /sys/games/lib /sys/games/lib',script)
+        self.assertIn('srvfs -R $prefix.$1 $2',script)
+
     async def test_audio_host_mapping_cannot_be_expanded_by_startup_choice(self):
         mapped=WorkspaceBroker(WorkspaceConfig('bounded','/work',devices=(('/dev/audio','read'),))).channel()
         self.assertEqual(mapped.audio()['policy'],'configured')
@@ -409,6 +424,31 @@ class WorkspaceWireTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.agent.get(sid).workspace.plumbing()['enabled'])
         for name in (sid,other):await asyncio.to_thread(self.client.put,f'{name}/ctl',b'close')
 
+    async def test_sources_wire_selection_isolated_and_frozen(self):
+        self.agent.workspaces=WorkspaceBroker(WorkspaceConfig('bounded','/usr/glenda/nueve'))
+        sid=(await asyncio.to_thread(self.client.get,'clone')).decode().strip()
+        other=(await asyncio.to_thread(self.client.get,'clone')).decode().strip()
+        self.assertEqual(await asyncio.to_thread(self.client.get,f'{sid}/sources'),b'optional off\n')
+        await asyncio.to_thread(self.client.put,f'{sid}/sources',b'on')
+        self.assertEqual(await asyncio.to_thread(self.client.get,f'{other}/sources'),b'optional off\n')
+        snapshot=await asyncio.to_thread(self.client.open,f'{sid}/sources',0)
+        self.assertEqual(await asyncio.to_thread(self.client.read,snapshot,0,3),b'opt')
+        self.assertEqual(await asyncio.to_thread(self.client.read,snapshot,3,64),b'ional on\n')
+        await asyncio.to_thread(self.client.clunk,snapshot)
+        fd=await asyncio.to_thread(self.client.open,f'{sid}/sources',1)
+        with self.assertRaises(RuntimeError):await asyncio.to_thread(self.client.write,fd,b'off',1)
+        with self.assertRaises(RuntimeError):await asyncio.to_thread(self.client.write,fd,b'yes',0)
+        await asyncio.to_thread(self.client.clunk,fd)
+        self.assertIn(b'sources on\n',await asyncio.to_thread(self.client.get,f'{sid}/workspace-config'))
+        with self.assertRaises(RuntimeError):await asyncio.to_thread(self.client.put,f'{sid}/sources',b'off')
+        caps=json.loads(await asyncio.to_thread(self.client.get,f'{sid}/capabilities'))
+        self.assertTrue(caps['workspace']['sources']['enabled'])
+        self.assertIn('/sys/src',caps['workspace']['sources']['paths'])
+        self.agent.reset(self.agent.get(sid))
+        await asyncio.to_thread(self.client.put,f'{sid}/backend',b'codex')
+        self.assertTrue(self.agent.get(sid).workspace.sources()['enabled'])
+        for name in (sid,other):await asyncio.to_thread(self.client.put,f'{name}/ctl',b'close')
+
     async def test_disabled_workspace_has_explicit_empty_configuration(self):
         self.agent.workspaces=None
         sid=(await asyncio.to_thread(self.client.get,'clone')).decode().strip()
@@ -418,7 +458,7 @@ class WorkspaceWireTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_executor_lease_and_qids_remain_distinct(self):
         connection=Connection(self.agent,None,None)
-        paths=[(self.sid,n) for n in ('request','response','windows','workspace','workspace-config','network','audio','plumbing')]
+        paths=[(self.sid,n) for n in ('request','response','windows','workspace','workspace-config','network','audio','plumbing','vision','sources')]
         qids=[Reader(connection.qid(p)).unpack('BIQ')[2] for p in paths]
         self.assertEqual(len(qids),len(set(qids)))
         with self.assertRaises(RuntimeError):
@@ -629,6 +669,73 @@ class WorkspaceWireTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.to_thread(self.executor.read,self.fd,0,128)
         await asyncio.to_thread(self.executor.write,self.fd,f'v1 {token} done cancelled 234 - - - 0'.encode())
         self.assertFalse(self.broker.active)
+
+
+class VisionBackend:
+    backend_name='ollama'
+    vision=True
+    files=object()
+    def __init__(self):self.seen=[]
+    def capabilities(self):
+        return {'kind':'ollama','operations':['chat','guest_read_image'],
+                'vision':{'supported':True,'image_tool':'guest_read_image'}}
+    def chat(self,messages):
+        from agentfs.policy import current_vision
+        self.seen.append(current_vision.get())
+        return 'vision turn complete'
+
+
+class VisionSelectionWireTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.vision=VisionBackend()
+        codex=Echo();codex.backend_name='codex';codex.files=object()
+        codex.capabilities=lambda:{'kind':'codex','vision':{'input':'native view_image','model_support_verified':False}}
+        self.agent=Agent(backends={'ollama':self.vision,'codex':codex},default_backend='ollama')
+        self.server=await serve(self.agent,port=0)
+        self.port=self.server.sockets[0].getsockname()[1]
+        self.client=await asyncio.to_thread(Client,port=self.port,timeout=2)
+
+    async def asyncTearDown(self):
+        self.client.close();self.server.close();await self.server.wait_closed()
+        for s in list(self.agent.sessions.values()):self.agent.close(s)
+        await asyncio.sleep(.01)
+
+    async def test_vision_isolates_conversations_and_survives_reset_backend_switch(self):
+        sid=(await asyncio.to_thread(self.client.get,'clone')).decode().strip()
+        other=(await asyncio.to_thread(self.client.get,'clone')).decode().strip()
+        self.assertEqual(await asyncio.to_thread(self.client.get,f'{sid}/vision'),b'optional off\n')
+        await asyncio.to_thread(self.client.put,f'{sid}/vision',b'on')
+        self.assertEqual(await asyncio.to_thread(self.client.get,f'{sid}/vision'),b'optional on\n')
+        self.assertEqual(await asyncio.to_thread(self.client.get,f'{other}/vision'),b'optional off\n')
+        caps=json.loads(await asyncio.to_thread(self.client.get,f'{sid}/capabilities'))
+        self.assertTrue(caps['vision_selection']['enabled'])
+        self.assertEqual(caps['vision']['image_tool'],'guest_read_image')
+        self.assertIn('guest_read_image',caps['operations'])
+        self.assertEqual(await asyncio.to_thread(self.client.ask,sid,'inspect a picture'),'vision turn complete\n')
+        self.assertEqual(self.vision.seen,[True])
+        with self.assertRaises(RuntimeError):
+            await asyncio.to_thread(self.client.put,f'{sid}/vision',b'off')
+        await asyncio.to_thread(self.client.put,f'{sid}/ctl',b'reset')
+        self.assertEqual(await asyncio.to_thread(self.client.get,f'{sid}/vision'),b'optional on\n')
+        await asyncio.to_thread(self.client.put,f'{sid}/backend',b'codex')
+        caps=json.loads(await asyncio.to_thread(self.client.get,f'{sid}/capabilities'))
+        self.assertTrue(caps['vision_selection']['enabled'])
+        self.assertTrue(caps['vision']['enabled'])
+        for item in (sid,other):await asyncio.to_thread(self.client.put,f'{item}/ctl',b'close')
+
+    async def test_vision_policy_disabled_and_invalid_selection(self):
+        agent=Agent(Echo(),vision_policy='disabled')
+        server=await serve(agent,port=0);port=server.sockets[0].getsockname()[1]
+        client=await asyncio.to_thread(Client,port=port,timeout=2)
+        try:
+            sid=(await asyncio.to_thread(client.get,'clone')).decode().strip()
+            self.assertEqual(await asyncio.to_thread(client.get,f'{sid}/vision'),b'disabled off\n')
+            with self.assertRaises(RuntimeError):await asyncio.to_thread(client.put,f'{sid}/vision',b'on')
+            for value in (b'yes',b'on; echo bad'):
+                with self.assertRaises(RuntimeError):await asyncio.to_thread(client.put,f'{sid}/vision',value)
+            await asyncio.to_thread(client.put,f'{sid}/ctl',b'close')
+        finally:
+            client.close();server.close();await server.wait_closed()
 
 
 

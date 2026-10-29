@@ -76,8 +76,10 @@ async def main():
     p.add_argument('--host-seconds', type=int, default=300)
     p.add_argument('--guest-workspace', choices=('bounded', 'full'), help='explicit guest execution namespace; disabled unless selected')
     p.add_argument('--guest-plumbing-policy', choices=('optional', 'disabled'), default='optional', help='allow shared guest plumbing at startup')
+    p.add_argument('--guest-sources-policy', choices=('optional', 'disabled'), default='optional', help='allow read-only guest sources at startup')
     p.add_argument('--guest-audio-policy', choices=('optional', 'disabled'), default='optional', help='bounded mode: allow Gerard audio startup selection, or forbid it')
     p.add_argument('--guest-network-policy', choices=('optional', 'disabled'), default='optional', help='bounded mode: allow Gerard to choose guest networking at startup, or forbid it')
+    p.add_argument('--vision-policy', choices=('optional', 'disabled'), default='optional', help='allow or disable the per-conversation startup choice for model image input')
     p.add_argument('--guest-cwd', help='absolute guest execution working directory; defaults to --guest-path')
     p.add_argument('--guest-device', action='append', default=[], help='/dev/NAME:read or :readwrite, bounded mode only')
     p.add_argument('--guest-service', action='append', default=[], help='/srv/NAME:/n/NAME:read or :readwrite, bounded only')
@@ -128,7 +130,7 @@ async def main():
             if args.guest_workspace == 'bounded' and cwd != files.guest_path:
                 p.error('initial bounded profile cwd must match the verified --guest-path subtree')
             workspace = WorkspaceBroker(WorkspaceConfig(args.guest_workspace, cwd, tuple(devices),
-                args.guest_seconds, args.guest_output_bytes, args.guest_jobs, services=tuple(services), network_policy=args.guest_network_policy, audio_policy=args.guest_audio_policy, plumbing_policy=args.guest_plumbing_policy), files=files)
+                args.guest_seconds, args.guest_output_bytes, args.guest_jobs, services=tuple(services), network_policy=args.guest_network_policy, audio_policy=args.guest_audio_policy, plumbing_policy=args.guest_plumbing_policy, sources_policy=args.guest_sources_policy), files=files)
         if args.resources_rio or args.resource_config:
             resources = ResourceRegistry.configure(args.resources_rio, files, args.resource_config)
         if workspace:
@@ -169,7 +171,8 @@ async def main():
                                         windows=WindowTools(files) if args.windows else None,
                                         resources=ResourceTools() if resources else None, policy=policy, budgets=budgets, io_timeout=args.model_io_timeout, vision="vision" in features)
         agent = Agent(timeout=args.timeout, backends=backends, default_backend=args.backend,
-                      enable_windows=args.windows or args.resources_rio, resources=resources, workspace=workspace)
+                      enable_windows=args.windows or args.resources_rio, resources=resources, workspace=workspace,
+                      vision_policy=args.vision_policy)
         server = await serve(agent, args.host, args.port)
         logging.warning("agent9 listening on %s:%s default=%s backends=%s policy=%s tool_calls=%s model_replies=%s",
                         args.host, args.port, args.backend, ",".join(backends), policy.mode, budgets.tool_calls, budgets.model_replies)

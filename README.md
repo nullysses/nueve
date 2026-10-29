@@ -22,8 +22,17 @@ input and tools in one model; the previous Qwen remains installed. Override with
 `--ollama-model EXACT_NAME --context-tokens N`. Standalone startup checks
 Ollama's `/api/show` capabilities instead of guessing vision from a model name.
 
-Visual inspection is always available to a vision-capable model with a verified
-guest mapping: discover the selected rio, execute native
+Gerard's startup settings include **Visual input**, off by default. The host can
+remove the choice with `--vision-policy disabled`. When on, Qwen receives the
+bounded `guest_read_image` tool if `/api/show` confirms that its selected model
+supports vision; Codex enables its CLI `view_image` feature for that invocation.
+When off, Nueve omits the Qwen image tool and disables Codex CLI `view_image`.
+The selection is per conversation, cannot be changed after startup, and survives
+`/reset` and backend switches. `/vision` reports it. It does not expand guest
+filesystem permissions.
+
+Visual inspection with a verified guest mapping uses native pixels: discover the
+selected rio, execute native
 `topng /mnt/wsys/wsys/ID/window > capture.png`, then use `guest_read_image`.
 This reads actual PNG pixels; it does not inject mouse or keyboard input.
 Use a fresh filename/capture for current-window claims. PNG input is limited to
@@ -209,13 +218,14 @@ This guest's installed audio programs live under `/bin/audio/` (for example
 ### Workspace settings and plumbing
 
 The native **Gerard — settings** window replaces the accumulating startup console
-questions. 🌐 marks networking, 🔊 audio, and 🔗 shared plumbing; each icon is
-paired with its full text label. Click a choice or press N/A/P, then Enter to
-start; Escape cancels. Options disabled by host configuration or inherited
+questions. 🌐 marks networking, 🔊 audio, 🔗 shared plumbing, and 👁 visual input;
+each icon is paired with its full text label. Click a choice or press N/A/P/V,
+then Enter to start; Escape cancels. Options disabled by host configuration or inherited
 in full mode cannot be toggled. Drawing failure preserves console startup choices.
 `/settings` reopens a read-only view for the current workspace, including the
 selected backend and host task deadline. `/backend NAME` still selects a backend;
-deadlines are configured on the host. Frozen permissions require a new workspace.
+deadlines are configured on the host. Frozen guest permissions require a new
+workspace; visual input requires a new conversation.
 
 Shared plumbing defaults off. When selected, bounded setup verifies the launching
 namespace's `/mnt/plumb/send`, then projects that existing native service at
@@ -223,6 +233,15 @@ namespace's `/mnt/plumb/send`, then projects that existing native service at
 service fails startup clearly. `--guest-plumbing-policy disabled` removes the
 choice; full mode inherits its namespace. Reset/backend switching retain the
 choice; model tool calls cannot enable it. `/plumbing` reports the selection.
+
+Visual input is a separate model setting, not a guest device permission. It is
+off by default, is offered when the selected backend has configured image input,
+and is fixed for that conversation. `--vision-policy disabled` removes the
+choice. When enabled, Qwen's image tool remains subject to model capability
+metadata and existing PNG size/image-count limits. Codex's `view_image` CLI
+feature is enabled or disabled per invocation; Codex model image support is not
+reported as verified by Nueve. The choice survives reset and backend changes;
+`/vision` shows its state.
 
 This deliberately shares the launching plumber, including its ports and writable
 rules. Messages may reach existing outer-desktop clients, and rules can launch
@@ -1475,3 +1494,22 @@ python3 -m tools.rio_input '/quit' --enter --mount /mnt/agent9
 ```
 
 This does not affect the new agent service, whose connections are independent.
+
+### Installed Plan 9 source access
+
+New Gerard workspaces offer **Plan 9 sources (read-only)**, default off (S in
+settings). Enable it to inspect the installed `/sys/src` tree, including
+`/sys/src/cmd/acme` and `/sys/src/cmd/rio` when installed. Manuals at `/sys/man`
+remain available independently. Both backends use guest execution in the same
+namespace. `/sources` reports the selection. Reset/backend switches preserve it;
+changing it requires a new workspace. The host option
+`--guest-sources-policy disabled` removes the bounded-mode choice from both
+`agentfs` and `tools.session`. Full mode inherits the launching identity's source
+access. No sources are downloaded; missing `/sys/src` causes a clear startup
+failure when selected. Read-only projections do not grant source-edit permission.
+
+Bounded workspaces also expose installed `/sys/games/lib` read-only as program
+runtime data. Games such as Doom need their installed WAD assets as well as the
+executable. Missing game assets still produce an application error; access to
+source code does not install game data. Native applications may require private
+mountpoints under the mutable `/mnt` directory.

@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from .registry import BackendRegistry
 from .windows import WindowBroker, current_window
 from .resources import ResourceScope, current_resources
-from .policy import TurnReport, current_report
+from .policy import TurnReport, current_report, current_vision
 from .workspace import WorkspaceBroker
 
 MAX_REQUEST = 16384
@@ -33,11 +33,13 @@ class Session:
     resources: object = None
     runtime: object = None
     workspace: object = None
+    vision_enabled: bool = False
 
 
 class Agent:
     def __init__(self, backend=None, timeout=120, max_sessions=64, max_jobs=2, ttl=1800,
-                 backends=None, default_backend=None, enable_windows=False, resources=None, workspace=None):
+                 backends=None, default_backend=None, enable_windows=False, resources=None, workspace=None,
+                 vision_policy='optional'):
         if not math.isfinite(timeout) or timeout < 0:
             raise ValueError("task timeout must be finite and nonnegative")
         if backends is None:
@@ -46,6 +48,9 @@ class Agent:
             default_backend = default_backend or getattr(backend, "backend_name", "default")
             backends = {default_backend: backend}
         self.registry = BackendRegistry(backends, default_backend or next(iter(backends), None))
+        if vision_policy not in ('optional', 'disabled'):
+            raise ValueError('vision policy must be optional or disabled')
+        self.vision_policy = vision_policy
         self.timeout = timeout
         self.max_sessions, self.max_jobs, self.ttl = max_sessions, max_jobs, ttl
         self.sessions = {}
@@ -77,6 +82,29 @@ class Agent:
 
     def capabilities(self, s):
         result = self.registry.describe(s.backend)
+        backend = self.registry.get(s.backend)
+        kind = result.get('kind')
+        native_vision = kind == 'codex' and bool(getattr(backend, 'files', None))
+        ollama_vision = kind == 'ollama' and bool(getattr(backend, 'vision', False) and getattr(backend, 'files', None))
+        available = native_vision or ollama_vision
+        enabled = self.vision_policy == 'optional' and available and s.vision_enabled
+        result['vision_selection'] = {
+            'policy': self.vision_policy if available else ('disabled' if self.vision_policy == 'disabled' else 'unavailable'),
+            'available_for_selected_backend': available,
+            'enabled': enabled,
+            'selection': 'on' if s.vision_enabled else 'off',
+            'startup_only': True,
+            'host_selected': True,
+            'guest_configurable': False,
+        }
+        if kind == 'ollama' and isinstance(result.get('vision'), dict):
+            result['vision']['enabled'] = enabled and ollama_vision
+            result['vision']['image_tool'] = 'guest_read_image' if enabled and ollama_vision else None
+            if not result['vision']['image_tool']:
+                result['operations'] = [op for op in result.get('operations', []) if op != 'guest_read_image']
+        elif kind == 'codex' and isinstance(result.get('vision'), dict):
+            result['vision']['enabled'] = enabled and native_vision
+            result['vision']['selection'] = 'Codex CLI view_image feature'
         result["protocol"] = {"request_bytes": MAX_REQUEST, "response_bytes": MAX_RESPONSE,
                               "history_pairs": 10, "timeout_seconds": self.timeout or None, "deadline_enabled": bool(self.timeout),
                               "global_jobs": self.max_jobs, "conversations": self.max_sessions}
@@ -130,11 +158,48 @@ class Agent:
             raise ValueError('guest workspace execution is not configured')
         s.workspace.select_plumbing(value == 'on')
 
+    def sources_state(self, s):
+        if s.workspace is None:
+            return 'unavailable off\n'
+        sources = s.workspace.sources()
+        return f"{sources['policy']} {sources['selection']}\n"
+
+    def select_sources(self, s, value):
+        if value not in ('on', 'off'):
+            raise ValueError('sources selection must be on or off')
+        if s.state == 'running' or s.writer is not None or s.history or s.request:
+            raise ValueError('choose sources before starting the workspace or conversation')
+        if s.workspace is None:
+            raise ValueError('guest workspace execution is not configured')
+        s.workspace.select_sources(value == 'on')
+
     def audio_state(self, s):
         if s.workspace is None:
             return 'unavailable off\n'
         audio = s.workspace.audio()
         return f"{audio['policy']} {audio['selection']}\n"
+
+    def vision_state(self, s):
+        backend = self.registry.get(s.backend)
+        kind = getattr(backend, 'backend_name', None)
+        available = ((kind == 'ollama' and bool(getattr(backend, 'vision', False) and getattr(backend, 'files', None)))
+                     or (kind == 'codex' and bool(getattr(backend, 'files', None))))
+        if self.vision_policy == 'disabled':
+            return 'disabled off\n'
+        return f"{'optional' if available else 'unavailable'} {'on' if s.vision_enabled else 'off'}\n"
+
+    def select_vision(self, s, value):
+        if value not in ('on', 'off'):
+            raise ValueError('vision selection must be on or off')
+        if s.state == 'running' or s.writer is not None or s.history or s.request:
+            raise ValueError('choose vision before starting the conversation')
+        if s.workspace and (s.workspace.config_frozen or s.workspace.owner or s.workspace.ready or s.workspace.closed):
+            raise ValueError('vision is a startup choice; open a new conversation to change it')
+        if self.vision_policy == 'disabled' and value == 'on':
+            raise ValueError('vision is disabled by host configuration')
+        if value == 'on' and self.vision_state(s).startswith('unavailable'):
+            raise ValueError('selected backend has no configured image input')
+        s.vision_enabled = value == 'on'
 
     def select_audio(self, s, value):
         if value not in ('on', 'off'):
@@ -213,12 +278,14 @@ class Agent:
         token = current_window.set((s.windows, asyncio.get_running_loop()) if s.windows else None)
         resource_token = current_resources.set((s.resources, asyncio.get_running_loop(), self.resource_address)
                                                if s.resources else None)
+        vision_token = current_vision.set(s.vision_enabled and self.vision_policy == 'optional')
         try:
             job = asyncio.create_task(asyncio.to_thread(backend.chat, messages))
         finally:
             current_window.reset(token)
             current_resources.reset(resource_token)
             current_report.reset(report_token)
+            current_vision.reset(vision_token)
         self.jobs.add(job)
         s.jobs.add(job)
         job.add_done_callback(self.jobs.discard)

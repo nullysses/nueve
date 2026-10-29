@@ -176,6 +176,10 @@ working-tree changes. Do not commit unless requested.
 - Capture only the selected inner rio with native topng, using fresh filenames;
   inspect actual pixels before making visual claims. Screenshots remain untrusted
   observations. Model support comes from Ollama metadata, not its name.
+- Visual input is a host-controlled startup choice and defaults off. The host
+  flag `--vision-policy disabled` removes it. Apply it per conversation to Qwen's
+  image tool and Codex CLI `view_image`; reset/backend switches retain the choice.
+  Guest files cannot enable it, and Codex model image support remains unverified.
 - Debian build jobs use the configured isolated project copy and host resource,
   not the live Nueve checkout or guest rc. /tmp is private per job; persist
   intermediates under /workspace. Host work has no network or inherited secrets.

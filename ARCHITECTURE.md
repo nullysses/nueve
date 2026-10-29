@@ -674,14 +674,19 @@ streaming, or packaging layer is added.
 
 `gerardsettings` runs a native libdraw/libevent dialog in its own child namespace
 and note group before workspace creation. It reads trusted `network`, `audio`,
-`plumbing`, `backend` and capability files. Only complete startup records permit
-checkboxes. It must not read `workspace-config` while startup choices are being
+`plumbing`, `vision`, `backend` and capability files. Only complete startup
+records permit checkboxes. Visual input is host-configured separately from guest
+device permissions; its initial selection is off and fixed in the conversation.
+Qwen's image tool is available only when the selected Ollama model reports vision
+and the human enabled it. Codex's CLI `view_image` feature is enabled/disabled on
+each invocation according to that selection; model support remains unverified.
+Reset/backend switches preserve it. It must not read `workspace-config` while startup choices are being
 edited: that file is a frozen launch snapshot, and reading it commits the
 current choices. The startup dialog therefore uses the known default emoji
 asset path; established views may resolve the selected workspace path. The
-bundled emoji renderer draws 🌐, 🔊 and 🔗 beside the textual network, audio and
-plumbing labels; the icons are presentation only. Apply writes exact on/off
-values before the existing configuration freeze. Cancel closes the unstarted
+bundled emoji renderer draws 🌐, 🔊, 🔗 and 👁 beside the textual network, audio,
+plumbing and visual-input labels; the icons are presentation only. Apply writes
+exact on/off values before the existing configuration freeze. Cancel closes the unstarted
 conversation. Unknown writes are not retried.
 `/settings` opens a read-only current-workspace view. The dialog does not grant
 model tools access to startup policy or hot-enable frozen permissions. Backend and
@@ -697,6 +702,15 @@ Cleanup removes only this workspace's provider, never the shared plumber. Port
 reads and command-message writes remain native 9P, never document-FUSE editing.
 This explicitly shares the launcher's routing/rules namespace; it is not a new
 plumber in the inner rio, and may address outer clients or launch there.
+
+The per-conversation `vision` node uses the same exact one-write `on`/`off`
+framing. Host `--vision-policy optional|disabled` decides whether startup may
+enable it; the choice is separate from workspace `workspace-config` and survives
+reset/backend selection. `/vision` reads its status. Conversation-scoped context
+gates Qwen's image tool and Codex's CLI `view_image` feature without changing
+shared backend instances. Instructions and capability metadata show the selected
+state; Qwen support comes from Ollama metadata, while Codex model support remains
+unverified. Images stay bounded and turn-local.
 
 `--timeout 0` disables the overall task deadline. Protocol wait_for uses None,
 Codex polls its process with finite select waits but no overall expiry, and
@@ -738,11 +752,16 @@ network service, and its browser results are not host retrieval-source records.
 
 ## Vision and host artifact boundary
 
-Startup queries Ollama model capabilities. The existing tool loop attaches a
+Startup queries Ollama model capabilities. An optional, host-controlled
+conversation setting gates the image path: Qwen receives `guest_read_image` only
+when both model metadata and the setting allow it; Codex receives the per-run
+`--enable/--disable view_image` feature choice. The Ollama tool loop attaches a
 validated pinned PNG as an image on its tool result, keeping base64 out of
 JSON diagnostics/runtime records. New images replace older attachments; parent
 conversation history remains text-only. Codex uses its existing native image
-viewer on the same guest mapping. Screenshot text is untrusted observation.
+viewer on the same guest mapping when enabled; model support is not verified by
+Nueve. Screenshot text is untrusted observation. The option defaults off and is
+preserved by reset/backend selection.
 
 HostWorkspace is another configured resource, not a second execution protocol.
 The registry owns it across backends/conversations; jobs carry owner IDs, global
@@ -763,3 +782,15 @@ Binary publication uses pinned regular-file access, exclusive creation by defaul
 8 MiB; UTF-8 editing remains 64 KiB, control resources still bypass the document
 bridge. Verified bytes are distinct from semantic document verification. Host job
 status/capabilities name Debian explicitly; guest rc remains a separate resource.
+
+## Optional installed guest sources
+
+The startup `sources` 9P node follows the existing exact on/off write framing and
+workspace freeze rules. `WorkspaceConfig.sources_policy` is host-selected;
+`WorkspaceChannel` retains its per-conversation selection through reset/backend
+switches and emits `sources on` in the trusted launch snapshot. The native
+executor passes that selection to `workspace-setup.rc`, which checks `/sys/src`
+and exports it with `srvfs -R` at `/sys/src` in the cropped namespace. Its provider
+is tracked with the existing workspace cleanup list. The off namespace contains
+only an empty mountpoint. Full mode inherits its namespace. Shared resource
+catalogs/instructions report sources independently of manuals and model vision.

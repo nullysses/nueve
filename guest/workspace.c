@@ -22,7 +22,7 @@ enum { Maxcmd=384, Maxout=1024, Maxjobs=8 };
 typedef struct Config Config;
 struct Config {
  char identity[33], profile[16], cwd[193], base[512], wsys[128];
- int seconds, output, jobs, version, network, audio, plumbing;
+ int seconds, output, jobs, version, network, audio, plumbing, sources;
 };
 static Config cfg;
 static int channel=-1, stopped, cancelled, alarmed, keepproviders;
@@ -96,7 +96,7 @@ readconfig(char *text, int publish)
 {
  char *line,*next,*fields[9], file[600], devices[2048],services[2048];
  int n;
- devices[0]=services[0]=0;cfg.network=0;cfg.audio=0;cfg.plumbing=0;
+ devices[0]=services[0]=0;cfg.network=0;cfg.audio=0;cfg.plumbing=0;cfg.sources=0;
  next=strchr(text,'\n');if(next)*next++=0;
  n=tokenize(text,fields,nelem(fields));
  if(n!=7 || (strcmp(fields[0],"v1") && strcmp(fields[0],"v2")) || strlen(fields[1])!=32)sysfatal("invalid workspace config");
@@ -113,6 +113,7 @@ readconfig(char *text, int publish)
   next=strchr(line,'\n');if(next)*next++=0;
   n=tokenize(line,fields,5);
   if(n==2 && !strcmp(fields[0],"plumbing") && !strcmp(fields[1],"on")){cfg.plumbing=1;continue;}
+  if(n==2 && !strcmp(fields[0],"sources") && !strcmp(fields[1],"on")){cfg.sources=1;continue;}
   if(n==2 && !strcmp(fields[0],"audio") && !strcmp(fields[1],"on")){cfg.audio=1;continue;}
   if(n==2 && !strcmp(fields[0],"network") && !strcmp(fields[1],"on")){cfg.network=1;continue;}
   if(n==4 && !strcmp(fields[0],"service")){
@@ -449,7 +450,7 @@ worker(char *token, char *command, char *cwd, int seconds, int graphical, int la
 static void
 unpostproviders(void)
 {
- static char *owned[]={"root","bin","rc","lib","man","include","syslib","amd64","386","amd64lib","386lib","plumb","work","devread","devwrite",
+ static char *owned[]={"root","bin","rc","lib","man","include","syslib","gamelib","sources","amd64","386","amd64lib","386lib","plumb","work","devread","devwrite",
   "service1","service2","service3","service4","service5","service6","service7","service8","net","netalt"};
  char p[256];int i;
  for(i=0;i<nelem(owned);i++){
@@ -595,6 +596,7 @@ start(char *agentroot, char *session)
  putenv("gerard_network",cfg.network?"on":"off");
  putenv("gerard_audio",cfg.audio?"on":"off");
  putenv("gerard_plumbing",cfg.plumbing?"on":"off");
+ putenv("gerard_sources",cfg.sources?"on":"off");
  if(cfg.audio && !strcmp(cfg.profile,"bounded")){
   strcpy(audiosource,"/dev");
   if(access("/dev/audio",AEXIST)<0){

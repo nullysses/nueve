@@ -180,7 +180,8 @@ def workspace_arguments(args):
                         args.guest_seconds, args.guest_output_bytes, args.guest_jobs, services,
                         network_policy=getattr(args, 'guest_network_policy', 'optional'),
                         audio_policy=getattr(args, 'guest_audio_policy', 'optional'),
-                        plumbing_policy=getattr(args, 'guest_plumbing_policy', 'optional'))
+                        plumbing_policy=getattr(args, 'guest_plumbing_policy', 'optional'),
+                        sources_policy=getattr(args, 'guest_sources_policy', 'optional'))
     except (ValueError, TypeError) as exc:
         raise ValueError(f'invalid guest workspace configuration: {exc}') from None
     result = ['--guest-workspace', args.guest_workspace, '--guest-cwd', '/usr/glenda/nueve',
@@ -188,7 +189,8 @@ def workspace_arguments(args):
               '--guest-jobs', str(args.guest_jobs),
               '--guest-network-policy', getattr(args, 'guest_network_policy', 'optional'),
               '--guest-audio-policy', getattr(args, 'guest_audio_policy', 'optional'),
-              '--guest-plumbing-policy', getattr(args, 'guest_plumbing_policy', 'optional')]
+              '--guest-plumbing-policy', getattr(args, 'guest_plumbing_policy', 'optional'),
+              '--guest-sources-policy', getattr(args, 'guest_sources_policy', 'optional')]
     for value in args.guest_device:
         result += ['--guest-device', value]
     for value in args.guest_service:
@@ -264,7 +266,7 @@ def run(args):
         command = [sys.executable, "-m", "agentfs", "--backend", "codex", "--enable-backend", "ollama",
                    "--port", "5645", "--guest-root", str(session.mount), "--guest-path", "/usr/glenda/nueve",
                    "--web-fetch", "--resources-rio", '--policy', args.policy, '--budget-preset', args.budget_preset, '--timeout', str(args.timeout),
-                   '--model-io-timeout', str(args.model_io_timeout)]
+                   '--model-io-timeout', str(args.model_io_timeout), '--vision-policy', args.vision_policy]
         command += workspace_args
         for name in ('tool_calls','model_replies','generated_tokens','context_tokens'):
             if getattr(args,name) is not None:command+=['--'+name.replace('_','-'),str(getattr(args,name))]
@@ -274,7 +276,7 @@ def run(args):
         session.start("agent", command)
         session.wait(lambda: set(read_agent(5645, "backends").split()) == {b"codex", b"ollama"},
                      15, "combined Codex/Qwen server")
-        print(f"Ready: Codex + Qwen on 5645; workspace /usr/glenda/nueve; policy={args.policy}, budgets={args.budget_preset}, guest-workspace={args.guest_workspace}, task-deadline={args.timeout or 'none'}. Ctrl-C stops host services; QEMU stays running.", flush=True)
+        print(f"Ready: Codex + Qwen on 5645; workspace /usr/glenda/nueve; policy={args.policy}, budgets={args.budget_preset}, vision={args.vision_policy}, guest-workspace={args.guest_workspace}, task-deadline={args.timeout or 'none'}. Ctrl-C stops host services; QEMU stays running.", flush=True)
         while True:
             session.check()
             if not os.path.ismount(session.mount):
@@ -304,8 +306,10 @@ def main():
     p.add_argument('--guest-workspace', choices=('bounded', 'full', 'none'), default='bounded',
                    help='selected guest environment; none retains the original desktop client')
     p.add_argument('--guest-plumbing-policy', choices=('optional', 'disabled'), default='optional')
+    p.add_argument('--guest-sources-policy', choices=('optional', 'disabled'), default='optional')
     p.add_argument('--guest-audio-policy', choices=('optional', 'disabled'), default='optional')
     p.add_argument('--guest-network-policy', choices=('optional', 'disabled'), default='optional')
+    p.add_argument('--vision-policy', choices=('optional', 'disabled'), default='optional')
     p.add_argument('--guest-device', action='append', default=[], help='/dev/NAME:read|readwrite (bounded)')
     p.add_argument('--guest-service', action='append', default=[], help='/srv/NAME:/n/NAME:read|readwrite (bounded)')
     p.add_argument('--guest-seconds', type=int, default=300)

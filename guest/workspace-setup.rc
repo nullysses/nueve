@@ -14,7 +14,7 @@ if(! ~ $status '')
 ramfs -S $prefix.root -m $root
 if(! ~ $status '')
 	exit ramfs
-mkdir -p $root/bin $root/rc $root/lib $root/sys $root/sys/man $root/sys/include $root/sys/lib $root/amd64/include $root/386/include $root/amd64/lib $root/386/lib $root/mnt/wsys $root/mnt/devread $root/mnt/devwrite $root/mnt/bootstrap $root/n $root/dev $root/env $root/fd $root/srv $root/tmp $root^$gerard_cwd
+mkdir -p $root/bin $root/rc $root/lib $root/sys $root/sys/man $root/sys/src $root/sys/games/lib $root/sys/include $root/sys/lib $root/amd64/include $root/386/include $root/amd64/lib $root/386/lib $root/mnt/wsys $root/mnt/devread $root/mnt/devwrite $root/mnt/bootstrap $root/n $root/dev $root/env $root/fd $root/srv $root/tmp $root^$gerard_cwd
 if(! ~ $status '')
 	exit directories
 echo / /srv/$prefix.root > $base/mounts
@@ -30,8 +30,16 @@ readonly bin /bin /bin
 readonly rc /rc /rc
 readonly lib /lib /lib
 readonly man /sys/man /sys/man
+if(~ $gerard_sources on){
+ if(! test -d /sys/src){
+  echo 'Plan 9 sources require installed /sys/src.' >[1=2]
+  exit sources-unavailable
+ }
+ readonly sources /sys/src /sys/src
+}
 readonly include /sys/include /sys/include
 readonly syslib /sys/lib /sys/lib
+readonly gamelib /sys/games/lib /sys/games/lib
 readonly amd64 /amd64/include /amd64/include
 readonly 386 /386/include /386/include
 readonly amd64lib /amd64/lib /amd64/lib

@@ -1509,3 +1509,54 @@ twice and exits with signal 11 in the pre-existing Markdown parser test
 `ctypes.string_at` in `tests/test_gerard.py:101`; it fails before the new
 settings check in discovery order. This change does not touch the Markdown
 parser.
+
+### Visual input startup choice — 2026-10-28
+
+Added a per-conversation **Visual input** startup setting, initially off, to the
+native settings selector and the compatible console startup path. The host can
+remove the option with `--vision-policy disabled`. The 9P `/vision` node and
+capability metadata report the selected state; host context gates Ollama's
+`guest_read_image` schema and Codex's per-invocation `view_image` feature flag.
+Reset and backend switching retain the selection. Added host tests for selector
+framing/state isolation, default and disabled policy, capability reporting,
+Qwen tool gating and Codex CLI flags.
+
+`test_workspace.py` passed (31 tests), `test_vision_artifacts.py` passed (16),
+and `test_codex.py` passed (13), each run with the local socket/host-job
+permissions those suites require. The complete discovery run stopped with signal
+11 at the existing Markdown C parser case
+`test_code_ascii_spacing_tabs_blank_lines_and_html_are_inert` in
+`tests/test_gerard.py:101`; it did not reach the rest of discovery. `git diff
+--check` passed. No QEMU/9front session was running, so the updated guest client
+was not compiled or visually checked in rio. Codex CLI flags were checked by a
+fake executable test; no live Codex or Ollama inference was performed.
+
+### Installed Plan 9 sources startup choice — 2026-10-28
+
+Added default-off read-only `/sys/src` access for bounded launches, selected in
+Gerard settings or console startup and reported by `/sources`. The host controls
+availability with `--guest-sources-policy optional|disabled`; full mode inherits
+its guest namespace. Both backend instructions and the resource catalog report
+the selected source scope. Native setup uses the existing `srvfs -R` projection
+and provider cleanup rather than granting access to all `/sys`.
+
+`python3 -m unittest discover -s tests -p test_workspace.py -v` passed 33 tests,
+including source selection isolation, malformed/offset writes, frozen snapshot,
+reset/backend retention, host disable, full-mode inheritance and read-only setup
+coverage. Python compilation and `git diff --check` passed. The earlier full
+suite attempt remains blocked by the pre-existing Markdown parser signal 11
+recorded above. This revision has not been rebuilt or checked inside live rio;
+the user's running Gerard/server have not been interrupted to install it.
+
+### Doom exits with I_Error — 2026-10-28
+
+Live 9P status on 5689 conversation 2 recorded Doom exiting with `I_Error`, while
+ordinary guest commands completed. A single capture-mode reproduction using
+`games/doom -nosound -nomusic` returned `W_InitFiles: no files found`. Source
+inspection of `/sys/src/games/doom/i_system.c` confirmed its lookup includes
+`/sys/games/lib/doom`; guest `ls` confirmed `/sys/games` was absent in the bounded
+namespace. Added a read-only `/sys/games/lib` projection using the existing
+`srvfs -R` helper and tracked its provider for cleanup. Source access and game
+data access remain separate. This repairs namespace configuration for future
+launches; Doom gameplay and successful graphical startup after the change have
+not been verified. Existing workspace namespace was not changed in place.

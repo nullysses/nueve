@@ -17,7 +17,7 @@ import zlib
 from agentfs.backends import Ollama
 from agentfs.guestfiles import GuestFiles,GuestMountError,MAX_ARTIFACT
 from agentfs.hostworkspace import HostWorkspace,host_tool_arguments
-from agentfs.policy import Budgets
+from agentfs.policy import Budgets, current_vision
 from agentfs.protocol import Agent
 from agentfs.resources import ResourceRegistry,ResourceClient
 from agentfs.ninep import serve
@@ -80,6 +80,39 @@ class ImageArtifactTests(unittest.TestCase):
         self.assertEqual(messages,[{'role':'user','content':'Inspect screen.png'}])
         self.assertTrue(backend.capabilities()['vision']['supported'])
         self.assertFalse(Ollama('text').capabilities()['vision']['supported'])
+
+    def test_startup_vision_choice_gates_qwen_image_tool_and_instruction(self):
+        backend=Ollama('fake-vision',files=self.files,vision=True)
+        requests=[]
+        replies=[
+            {'done':True,'message':{'content':'','tool_calls':[{'function':{'name':'guest_read_image','arguments':{'path':'screen.png'}}}]}},
+            {'done':True,'message':{'content':'image tool correctly unavailable'}},
+            {'done':True,'message':{'content':'image input enabled'}},
+        ]
+        class Response:
+            def __init__(self,data):self.data=data
+            def __enter__(self):return self
+            def __exit__(self,*args):return False
+            def read(self,_):return self.data
+        def open_request(request,timeout):
+            requests.append(json.loads(request.data))
+            return Response(json.dumps(replies.pop(0)).encode())
+        with patch.object(backend.opener,'open',side_effect=open_request):
+            token=current_vision.set(False)
+            try:backend.chat([{'role':'user','content':'look at screen.png'}])
+            finally:current_vision.reset(token)
+            token=current_vision.set(True)
+            try:backend.chat([{'role':'user','content':'look at screen.png'}])
+            finally:current_vision.reset(token)
+        # The first off request attempted an unadvertised image call; it got a
+        # host error without attaching pixels, then the model returned normally.
+        off, rejected_image_call, on = requests
+        self.assertNotIn('guest_read_image',[t['function']['name'] for t in off['tools']])
+        self.assertIn('visual input is off',off['messages'][0]['content'])
+        self.assertIn('disabled for this conversation',rejected_image_call['messages'][-1]['content'])
+        self.assertIn('guest_read_image',[t['function']['name'] for t in on['tools']])
+        self.assertIn('visual input is on',on['messages'][0]['content'])
+        self.assertNotIn('temperature',off['options']);self.assertEqual(on['options']['temperature'],.2)
 
     def test_incomplete_token_limited_reply_reports_budget_not_permission(self):
         backend=Ollama('vision',files=self.files,vision=True)
