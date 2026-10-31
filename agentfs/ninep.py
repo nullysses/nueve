@@ -9,7 +9,7 @@ from pathlib import Path
 
 MSIZE = 65536
 DMDIR = 0x80000000
-FILES = ("request", "response", "status", "error", "ctl", "backend", "capabilities", "windows", "workspace", "workspace-config", "network", "audio", "plumbing", "vision", "sources")
+FILES = ("request", "response", "status", "error", "ctl", "backend", "capabilities", "windows", "workspace", "workspace-config", "network", "audio", "plumbing", "vision", "sources", "model")
 ASSETS = {"client.c": Path(__file__).parent.parent / "guest/client.c",
           "chat.rc": Path(__file__).parent.parent / "guest/chat.rc",
           "gerard-emoji-runtime.tar.gz": Path(__file__).parent.parent / "guest/gerard-emoji-runtime.tar.gz",
@@ -18,6 +18,7 @@ ASSETS = {"client.c": Path(__file__).parent.parent / "guest/client.c",
           "windows.c": Path(__file__).parent.parent / "guest/windows.c",
           **{name: Path(__file__).parent.parent / "guest" / name for name in
              ("surface.c", "surface.h", "viewer.c", "markdown.c", "markdown.h", "viewstate.c", "viewstate.h", "emoji.c", "emoji.h", "emoji-license.txt", "workspace.c", "workspace.h", "workspace-client.c", "workspace-setup.rc")}}
+ASSETS["mascot.bgr"] = Path(__file__).parent.parent / "guest/mascot.bgr"
 
 
 def pack(fmt, *values):
@@ -103,6 +104,8 @@ class Connection:
                 number += {"ctl": 1, "status": 2, "result": 3}[path[-1]]
         elif len(path) == 2 and path[-1] == "plumbing":
             number = (1 << 44) + int(path[0])
+        elif len(path) == 2 and path[-1] == "model":
+            number = (1 << 41) + int(path[0])
         elif len(path) == 2 and path[-1] == "sources":
             number = (1 << 42) + int(path[0])
         elif len(path) == 2 and path[-1] == "vision":
@@ -368,6 +371,9 @@ class Connection:
                         if fid.snapshot is None:
                             fid.snapshot = self.agent.network_state(s).encode()
                         data = fid.snapshot
+                    elif name == "model":
+                        caps = self.agent.capabilities(s)
+                        data = ((caps.get("model") or caps.get("model_source") or "unknown") + "\n").encode()
                     elif name == "vision":
                         if fid.snapshot is None:
                             fid.snapshot = self.agent.vision_state(s).encode()

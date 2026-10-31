@@ -794,3 +794,10 @@ and exports it with `srvfs -R` at `/sys/src` in the cropped namespace. Its provi
 is tracked with the existing workspace cleanup list. The off namespace contains
 only an empty mountpoint. Full mode inherits its namespace. Shared resource
 catalogs/instructions report sources independently of manuals and model vision.
+
+Model reporting uses the read-only conversation `model` node. Codex capabilities
+report an explicitly configured model or the model parsed from the bounded CLI
+startup header between its diagnostic separators. This diagnostic is separate
+from final assistant output. The shared backend's resolved default is descriptive
+metadata; conversation history is unchanged. Gerard refreshes the display after
+completed operations and backend changes. Unknown defaults remain labeled pending.

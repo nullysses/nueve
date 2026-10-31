@@ -44,8 +44,7 @@ before changing transport, backend, startup, or guest integration. Read
   `/dev/snarf`; exact raw-response copy remains separate. Only a human click on
   a labeled control for a fenced `rc` block may dispatch it, through the existing
   per-conversation `resources/workspace/ctl` 9P interface. Never execute from
-  rendering, model text alone, Debian shell, or console input injection. Capture
-  reports bounded guest output/status; Window reports launch acknowledgment
+  rendering, model text alone, Debian shell, or console input injection. Snarf copies a displayed rc block locally without executing it; Window reports launch acknowledgment
   only. Ctrl-C abandons capture wait but does not stop the guest job or release
   its capacity.
 - For an extra test client, mount the running server explicitly in the launching

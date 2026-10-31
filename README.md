@@ -1513,3 +1513,23 @@ runtime data. Games such as Doom need their installed WAD assets as well as the
 executable. Missing game assets still produce an application error; access to
 source code does not install game data. Native applications may require private
 mountpoints under the mutable `/mnt` directory.
+
+Gerard's fenced rc blocks offer **Snarf** to copy the complete block to
+`/dev/snarf`, preserving its line spacing, and **Window** to launch it explicitly.
+Snarf does not run the block and is not subject to the execution command-size
+limit. The middle-button **snarf** menu item copies the selected chat text.
+
+Gerard displays the selected model in its chat header and backend startup output.
+The read-only per-conversation `model` file reports it over 9P. Explicit Codex
+configuration appears immediately; a CLI-selected default is reported from its
+startup diagnostic header after the first invocation. Until then it is labeled
+pending, and unrecognized CLI diagnostic formats leave it unknown. Assistant
+text is never used to determine model identity.
+
+Gerard's chat header includes a 64×64 mascot portrait based on the Gerard design
+sheet. While work is pending, thinking and laptop/typing loops alternate every
+12 ticks on the existing 450 ms UI timer. Completion/cancellation/disconnection
+leave the working loop according to the normal client state. It is an activity
+illustration, not a tool-use indicator. Artwork loads once from the host's
+read-only `mascot.bgr` asset; an unavailable asset falls back to a text label.
+The host needs the new asset manifest and Gerard must be rebuilt/relaunched.

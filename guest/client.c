@@ -251,6 +251,8 @@ showbackend(void)
 	print("backend: ");
 	if(showfile("backend", 0) < 0)
 		fprint(2, "Gerard backend: %r\n");
+    print("model: ");
+    if(showfile("model",0)<0)print("unknown\n");
 }
 
 int

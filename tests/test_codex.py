@@ -115,6 +115,16 @@ class CodexTests(unittest.TestCase):
         for call,flag in zip(calls,('--disable','--enable')):
             self.assertEqual(call['argv'][call['argv'].index(flag)+1],'view_image')
 
+    def test_reports_cli_model_without_trusting_answer_text(self):
+        backend=self.fake.backend('''
+            sys.stderr.write("Codex\\n--------\\nmodel: fixture-model\\n--------\\n")
+            print("model: invented-by-assistant")
+        ''')
+        self.assertIsNone(backend.capabilities()['model'])
+        self.assertIn('invented-by-assistant',backend.chat([{'role':'user','content':'hello'}]))
+        self.assertEqual(backend.capabilities()['model'],'fixture-model')
+        self.assertEqual(backend.capabilities()['model_source'],'CLI startup report')
+
     def test_missing_cli_and_explicit_workdir(self):
         backend = Codex(str(self.fake.workdir), str(self.fake.root / "missing"))
         with self.assertRaisesRegex(RuntimeError, "CLI not found"):

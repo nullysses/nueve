@@ -1,6 +1,7 @@
 """One-shot Codex CLI adapter for the Debian host (Linux, stdlib only)."""
 import json
 import math
+import re
 import os
 from pathlib import Path
 import selectors
@@ -42,6 +43,7 @@ class Codex:
         self.policy, self.budgets = policy or Policy(), budgets or Budgets()
         self.executable, self.model, self.timeout = executable, model, timeout
         self.max_stdout, self.max_stderr = max_stdout, max_stderr
+        self.reported_model = None
 
     def capabilities(self):
         limits = {"context_bytes": MAX_CONTEXT, "stdout_bytes": self.max_stdout,
@@ -52,12 +54,12 @@ class Codex:
         if self.resources:
             guest["operations"] += list(self.resources.names)
             limits.update(resource_calls=self.budgets.tool_calls)
-        return {"kind": "codex", "model": self.model,
+        return {"kind": "codex", "model": self.model or self.reported_model,
                 "vision": {"input": "native view_image on host-mapped workspace PNGs", "model_support_verified": False, "capture": "topng through guest workspace execution"}, 'policy': self.policy.public(),
                 'budget_scope': 'one CLI invocation; resource MCP calls counted; native CLI tool/reply/token counts not observed',
                 "windows": {"configured": False},
                 "resource_tools": self.resources.capabilities() if self.resources else {"configured": False},
-                "model_source": "configured" if self.model else "CLI default (not discovered)",
+                "model_source": "configured" if self.model else "CLI startup report" if self.reported_model else "CLI default (pending first invocation)",
                 **guest,
                 "host_operations": ["native read-only tools"] if not self.files else ["native tools"],
                 "permissions": {"sandbox": "workspace-write" if self.files else "read-only",
@@ -160,6 +162,13 @@ class Codex:
             raise RuntimeError(f"Cannot start Codex CLI: {exc}") from exc
         try:
             stdout, stderr = self._exchange(proc, prompt, deadline)
+            # The CLI startup header is host diagnostics, never assistant text.
+            # Stop before the prompt/tool transcript to avoid accepting a model's claim.
+            header = stderr.decode("utf-8", errors="replace").split("--------")
+            if len(header) >= 3:
+                match = re.search(r"(?m)^model: ([A-Za-z0-9._:/-]{1,128})\s*$", header[1])
+                if match:
+                    self.reported_model = match.group(1)
             if self.files:
                 self.files.assert_live()
             if proc.returncode:

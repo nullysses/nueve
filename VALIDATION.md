@@ -1560,3 +1560,46 @@ namespace. Added a read-only `/sys/games/lib` projection using the existing
 data access remain separate. This repairs namespace configuration for future
 launches; Doom gameplay and successful graphical startup after the change have
 not been verified. Existing workspace namespace was not changed in place.
+
+### Snarf code blocks — 2026-10-29
+
+Replaced the viewer's Run button with Snarf. Its handler assembles the complete
+rc block and writes it to `/dev/snarf` without sending an execution frame.
+Window retains explicit interactive launch. The middle-button selection action
+is now labeled `snarf`. `git diff --check` passed. No native rebuild or live rio
+selection/clipboard validation was performed for this revision.
+
+### Model display — 2026-10-30
+
+Added a read-only `model` node and native header/startup display. Codex reports
+its configured model immediately or the startup-header model after invocation;
+assistant response text cannot supply it. Fake CLI regression covers this
+separation. No live inference or native rebuild/visual confirmation performed.
+
+### Gerard mascot portrait — 2026-10-30
+
+Added a 64×64 libdraw header portrait and two pending-state loops (thinking and
+laptop typing), sharing the existing 450 ms UI timer and pending-state lifecycle.
+Generated artwork from the supplied character sheet, inspected the atlas, then
+trimmed/resized cells proportionally and inspected the actual 64px atlas. Runtime
+asset is 98304 bytes (256×128×3 BGR). The original design sheet is unchanged.
+No inference/protocol history contains animation frames. Python compilation and
+`git diff --check` passed. Native guest compilation and human visual checks
+remain pending; host artwork inspection does not prove rio rendering.
+
+### Mouse-wheel help — 2026-10-31
+
+Removed the `wheel: history` composer hint after the user reported no wheel
+input in the current 9front/QEMU environment. Gerard still accepts wheel button
+bits when delivered; no VM/input-driver changes were made. This label-only
+change does not establish whether the missing events originate in QEMU or the
+guest input stack. `git diff --check` passed; native rebuild remains required.
+
+### Remove persistent UI help hints — 2026-10-31
+
+Removed composer mouse instructions, working-state shortcut hints, settings
+checkbox click hints and explanatory footer, and shortcut annotations from
+settings/backend dialog buttons. Action labels, model/status, actual errors and
+confirmation consequences remain visible. Reclaimed the composer help row for
+history. The human confirmed IntelliMouse mode fixed wheel input; no wheel hint
+was restored. `git diff --check` passed. Guest rebuild and visual check pending.

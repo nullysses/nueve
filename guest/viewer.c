@@ -232,6 +232,50 @@ layout(void)
  if(top>=total) top=total>0 ? total-1 : 0;
 }
 
+/* Eight 64px cells: idle/happy, thinking loop, typing loop. BGR bytes
+ * match Plan 9 RGB24 channel storage; all animation stays local to libdraw. */
+static Image *mascot;
+static void
+mascotinit(char *root)
+{
+ char path[512];uchar *pixels;int fd,n;
+ snprint(path,sizeof path,"%s/mascot.bgr",root);
+ fd=open(path,OREAD);if(fd<0)return;
+ pixels=malloc(256*128*3);if(pixels==nil){close(fd);return;}
+ n=readn(fd,pixels,256*128*3);close(fd);
+ if(n==256*128*3){
+  mascot=allocimage(display,Rect(0,0,256,128),RGB24,0,DNofill);
+  if(mascot!=nil && loadimage(mascot,mascot->r,pixels,n)!=n){freeimage(mascot);mascot=nil;}
+ }
+ free(pixels);
+}
+static void
+mascotpaint(void)
+{
+ Rectangle r;int frame;vlong tick;
+ r=Rect(header.max.x-68,header.min.y+3,header.max.x-4,header.min.y+67);
+ draw(screen,r,display->white,nil,ZP);
+ frame=0;
+ if(view.pending){
+  tick=(nsec()-started)/450000000LL;
+  frame=((tick/12)%2?5:2)+tick%3;
+ }else if(!strcmp(view.state,"Done"))frame=1;
+ if(mascot!=nil)draw(screen,r,mascot,nil,Pt((frame%4)*64,(frame/4)*64));
+ else string(screen,addpt(r.min,Pt(8,24)),display->black,ZP,font,"Gerard");
+}
+
+static char modelname[192]="model unknown";
+static void
+refreshmodel(void)
+{
+ char path[512];int fd,n;
+ if(mountroot==nil || conversation==nil)return;
+ snprint(path,sizeof path,"%s/%s/model",mountroot,conversation);
+ fd=open(path,OREAD);if(fd<0)return;
+ n=read(fd,modelname,sizeof modelname-1);close(fd);
+ if(n>0){modelname[n]=0;modelname[strcspn(modelname,"\n")]=0;}
+}
+
 static void
 paintstatus(void)
 {
@@ -239,13 +283,14 @@ paintstatus(void)
  draw(screen,header,shade,nil,ZP);
  if(view.pending){
   elapsed=(nsec()-started)/1000000000;
-  if(guestaction)snprint(buf,sizeof buf,"%s  %ldm%02lds  Ctrl-C hides wait; job continues",working,elapsed/60,elapsed%60);
-  else snprint(buf,sizeof buf,"%s  %ldm%02lds  Ctrl-C: abandon",working,elapsed/60,elapsed%60);
+  if(guestaction)snprint(buf,sizeof buf,"%s  %ldm%02lds  job continues",working,elapsed/60,elapsed%60);
+  else snprint(buf,sizeof buf,"%s  %ldm%02lds",working,elapsed/60,elapsed%60);
  }
  else if(feedback[0]) snprint(buf,sizeof buf,"%s",feedback);
  else snprint(buf,sizeof buf,"%s   %s   %d/%d", view.state, literal?"Raw":"Markdown", top+1,total);
  string(screen,addpt(header.min,Pt(8,3)),ink,ZP,fixed,buf);
- string(screen,addpt(header.min,Pt(8,lh+3)),muted,ZP,fixed,"Gerard chat — Enter: send   button 2: actions");
+ string(screen,addpt(header.min,Pt(8,lh+3)),muted,ZP,fixed,modelname);
+ mascotpaint();
  flushimage(display,1);
 }
 
@@ -268,8 +313,8 @@ paintbackendmodal(void)
 	backendyes=Rect(x+8,y+height-lh-7,x+(width*2)/3,y+height-3);
 	backendno=Rect(backendyes.max.x+4,backendyes.min.y,x+width-8,backendyes.max.y);
 	draw(screen,backendyes,shade,nil,ZP);draw(screen,backendno,shade,nil,ZP);
-	string(screen,Pt(backendyes.min.x+4,backendyes.min.y+1),ink,ZP,fixed,"Enter: reset + switch");
-	string(screen,Pt(backendno.min.x+4,backendno.min.y+1),ink,ZP,fixed,"Esc: cancel");
+	string(screen,Pt(backendyes.min.x+4,backendyes.min.y+1),ink,ZP,fixed,"Reset + switch");
+	string(screen,Pt(backendno.min.x+4,backendno.min.y+1),ink,ZP,fixed,"Cancel");
 	flushimage(display,1);
 }
 
@@ -287,8 +332,8 @@ paint(void)
  Rectangle clip;
  char buf[UTFmax+1];
  draw(screen,screen->r,display->white,nil,ZP);
- header=Rect(screen->r.min.x,screen->r.min.y,screen->r.max.x,screen->r.min.y+2*lh+6);
- composer=Rect(screen->r.min.x+8,screen->r.max.y-4*lh-12,screen->r.max.x-8,screen->r.max.y-5);
+ header=Rect(screen->r.min.x,screen->r.min.y,screen->r.max.x,screen->r.min.y+(2*lh+6>70?2*lh+6:70));
+ composer=Rect(screen->r.min.x+8,screen->r.max.y-3*lh-12,screen->r.max.x-8,screen->r.max.y-5);
  if(composer.min.y<header.max.y+2*lh)composer.min.y=header.max.y+2*lh;
  body=Rect(screen->r.min.x+8,header.max.y+5,screen->r.max.x-8,composer.min.y-6);
  if(Dy(body)<lh) body.max.y=body.min.y+lh;
@@ -304,8 +349,8 @@ paint(void)
 			  Rectangle b;int bytes;
 			  bytes=0;for(k=row->begin;k<doc.count && doc.lines[k].runnable && doc.lines[k].runid==row->end;k++)bytes+=strlen(doc.lines[k].text)+(k+1<doc.count && doc.lines[k+1].runnable && doc.lines[k+1].runid==row->end?1:0);
 				  b=Rect(body.max.x-116,y+1,body.max.x-62,y+lh-1);
-			  draw(screen,b,bytes<=MaxGuestCommand?blue:muted,nil,ZP);
-				  string(screen,Pt(b.min.x+5,b.min.y+1),display->white,ZP,fixed,bytes<=MaxGuestCommand?"Run":"Too long");
+			  draw(screen,b,blue,nil,ZP);
+				  string(screen,Pt(b.min.x+5,b.min.y+1),display->white,ZP,fixed,"Snarf");
 				  b=Rect(body.max.x-56,y+1,body.max.x-4,y+lh-1);
 				  draw(screen,b,bytes<=MaxGuestCommand?blue:muted,nil,ZP);
 				  string(screen,Pt(b.min.x+4,b.min.y+1),display->white,ZP,fixed,"Window");
@@ -380,7 +425,6 @@ paint(void)
   }
   if(cx>=0 && cy>=composer.min.y+lh && cy+lh<composer.max.y)line(screen,Pt(cx,cy),Pt(cx,cy+lh-2),Endsquare,Endsquare,0,ink,ZP);
  }
- string(screen,addpt(composer.min,Pt(3,3*lh)),muted,ZP,fixed,"wheel: history  drag button 1: select  button 2: actions");
  paintstatus();
  if(backendmodal)paintbackendmodal();
 }
@@ -462,6 +506,7 @@ refresh(void)
    }
 		if(question!=nil)free(question);
 		if(notice!=nil)free(notice);
+   refreshmodel();
    questiontext(seq);
    snprint(name,sizeof name,"response.%d",seq);
    s=readlocal(name,&rawbytes);
@@ -524,6 +569,26 @@ copyselection(void)
 	if(fd>=0){n=write(fd,buf,used);close(fd);strecpy(feedback,feedback+sizeof feedback,n==used?"Selected chat text copied to snarf":"Copy failed");}
 	else strecpy(feedback,feedback+sizeof feedback,"Cannot open snarf");
 	free(buf);paintstatus();
+}
+
+/* Copy the complete rendered code block without dispatching a guest action. */
+static void
+snarfblock(int first)
+{
+ char *text;int i,n,used,size,runid,fd;
+ if(first<0 || first>=doc.count)return;
+ runid=doc.lines[first].runid;size=1;
+ for(i=first;i<doc.count && doc.lines[i].runnable && doc.lines[i].runid==runid;i++)size+=strlen(doc.lines[i].text)+1;
+ text=malloc(size);if(text==nil)return;
+ used=0;
+ for(i=first;i<doc.count && doc.lines[i].runnable && doc.lines[i].runid==runid;i++){
+  if(i>first)text[used++]='\n';
+  n=strlen(doc.lines[i].text);memcpy(text+used,doc.lines[i].text,n);used+=n;
+ }
+ fd=open("/dev/snarf",OWRITE|OTRUNC);
+ if(fd<0)strcpy(feedback,"Cannot open snarf");
+ else{n=write(fd,text,used);close(fd);strcpy(feedback,n==used?"Snarfed rc block":"Snarf failed");}
+ free(text);paintstatus();
 }
 
 /* The private viewer pipe distinguishes a deliberate button click from text
@@ -674,7 +739,7 @@ backendconfirm(void)
 static void
 actions(Mouse *mouse)
 {
-	static char *items[]={"send", "paste", "copy selection to snarf", "copy latest raw", "toggle latest raw", "abandon result", "pan code left", "pan code right", "emoji credits", "quit chat", nil};
+	static char *items[]={"send", "paste", "snarf", "copy latest raw", "toggle latest raw", "abandon result", "pan code left", "pan code right", "emoji credits", "quit chat", nil};
  static Menu menu={items};
  switch(emenuhit(2,mouse,&menu)){
  case 0:sendinput();break;
@@ -697,7 +762,7 @@ responseviewer(char *dir, char *root, char *id, int ready, int parent, int input
  ulong timer,kind;
  int page, opened;
  char *spec;
- inputfd=input;directory=dir;mountroot=root;conversation=id;parentpid=parent;loaded=-1;viewinit(&view);
+ inputfd=input;directory=dir;mountroot=root;conversation=id;parentpid=parent;loaded=-1;viewinit(&view);refreshmodel();
  alarm(0);
  spec=getenv("GERARD_RESPONSE_SPEC");
  {char *here=getenv("GERARD_CHAT_HERE");opened=here?0:newwindow(spec?spec:"-dx 860 -dy 620");free(here);}free(spec);
@@ -711,6 +776,7 @@ responseviewer(char *dir, char *root, char *id, int ready, int parent, int input
   fprint(2,"Gerard needs a fixed-width response font\n");write(ready,"0",1);close(ready);exits("font");
  }
 	emojiinit(root,id,1);
+ mascotinit(root);
  ink=display->black;
  blue=allocimage(display,Rect(0,0,1,1),screen->chan,1,0x174b80ff);
  muted=allocimage(display,Rect(0,0,1,1),screen->chan,1,0x555555ff);
@@ -776,7 +842,7 @@ responseviewer(char *dir, char *root, char *id, int ready, int parent, int input
       yy=body.min.y+(ri-top)*lh;
       r=&rows[ri];
       b=Rect(body.max.x-116,yy+1,body.max.x-62,yy+lh-1);
-      if(ptinrect(e.mouse.xy,b))sendrun(r->begin,0);
+      if(ptinrect(e.mouse.xy,b))snarfblock(r->begin);
       else{b=Rect(body.max.x-56,yy+1,body.max.x-4,yy+lh-1);if(ptinrect(e.mouse.xy,b))sendrun(r->begin,1);}
      }else selectpoint(e.mouse.xy,1);
     }
@@ -842,16 +908,16 @@ settingspaint(void)
  for(i=0;i<5;i++){
   y=screen->r.min.y+48+i*36;
   settingrows[i]=Rect(screen->r.min.x+10,y,screen->r.max.x-10,y+30);
-  snprint(text,sizeof text,"[%s] %s: %s%s",settingon[i]?"x":" ",settinglabels[i],settingpolicy[i],settingstartup&&settingoptional[i]?" (click to change)":" (fixed)");
+  snprint(text,sizeof text,"[%s] %s: %s%s",settingon[i]?"x":" ",settinglabels[i],settingpolicy[i],settingstartup&&settingoptional[i]?"":" (fixed)");
   x=settingicon(i,Pt(settingrows[i].min.x+4,y+7));
   string(screen,Pt(settingrows[i].min.x+4+x,y+5),display->black,ZP,font,text);
  }
  snprint(text,sizeof text,"Backend: %s",settingbackend);string(screen,addpt(screen->r.min,Pt(14,238)),display->black,ZP,font,text);
  snprint(text,sizeof text,"Task deadline: %s (host setting)",settingdeadline);string(screen,addpt(screen->r.min,Pt(14,262)),display->black,ZP,font,text);
- string(screen,addpt(screen->r.min,Pt(14,286)),display->black,ZP,font,settingerror[0]?settingerror:settingstartup?"Visual input sends bounded guest PNGs to a model that supports images.":"Open a new workspace to change startup permissions.");
+ if(settingerror[0])string(screen,addpt(screen->r.min,Pt(14,286)),display->black,ZP,font,settingerror);
  settingapply=Rect(screen->r.min.x+12,screen->r.min.y+320,screen->r.max.x-12,screen->r.min.y+352);
  draw(screen,settingapply,display->black,nil,ZP);
- string(screen,addpt(settingapply.min,Pt(8,6)),display->white,ZP,font,settingstartup?"Start workspace (Enter); Esc cancels":"Close (Enter/Esc); backend: /backend NAME");
+ string(screen,addpt(settingapply.min,Pt(8,6)),display->white,ZP,font,settingstartup?"Start workspace":"Close");
  flushimage(display,1);
 }
 static int
