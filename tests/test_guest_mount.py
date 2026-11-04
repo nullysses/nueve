@@ -26,6 +26,13 @@ class TransportTests(unittest.TestCase):
         self.client = FileClient("127.0.0.1", self.peer.port, "export")
         self.addCleanup(self.client.close)
 
+    def test_directory_listing_exceeds_old_limit_over_transport(self):
+        names = {f"item-{i:04d}" for i in range(513)}
+        for name in names:
+            (self.root / "export" / name).touch()
+        self.assertEqual(set(self.client.entries("/")), names)
+        self.assertEqual(set(self.peer.connections[0]), {self.client.rootfid})
+
     def test_deep_paths_create_write_stat_read_and_clone_over_wire(self):
         for depth in (16, 17, 32):
             with self.subTest(depth=depth):

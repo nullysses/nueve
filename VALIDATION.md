@@ -1603,3 +1603,13 @@ settings/backend dialog buttons. Action labels, model/status, actual errors and
 confirmation consequences remain visible. Reclaimed the composer help row for
 history. The human confirmed IntelliMouse mode fixed wheel input; no wheel hint
 was restored. `git diff --check` passed. Guest rebuild and visual check pending.
+
+### Host directory listing repair — 2026-11-03
+
+Removed the bridge's 128-entry directory rejection. Directory stat decoding now
+retains a partial record across transport reads and reports a truncated record
+at EOF. Added a 513-entry real-9P regression verifying all names and fid cleanup.
+All eight `test_guest_mount.py` tests passed, including live FUSE mount-loss and
+host-fallback protections. `git diff --check` passed. Restarted the host launcher
+to activate the bridge; actual guest directory readback awaits reconnection.
+Linux inotify-instance exhaustion is separate from this directory-listing cap.

@@ -102,19 +102,22 @@ class FileClient(Client):
     def entries(self, path):
         fid = self.opened(path, 0)
         try:
-            offset, result = 0, []
+            offset, result, pending = 0, [], b""
             while True:
                 chunk = self.read(fid, offset, 4096)
                 if not chunk:
+                    if pending:
+                        raise OSError(errno.EIO, "incomplete directory stat record")
                     return result
                 offset += len(chunk)
-                r = Reader(chunk)
-                while r.pos < len(chunk):
-                    length, = r.unpack("H")
-                    item = decode_stat(pack("H", length) + r.take(length))
+                pending += chunk
+                while len(pending) >= 2:
+                    length = int.from_bytes(pending[:2], "little") + 2
+                    if len(pending) < length:
+                        break
+                    item = decode_stat(pending[:length])
                     result.append(item["name"])
-                    if len(result) > 128:
-                        raise OSError(errno.EFBIG, "directory exceeds 128 entries")
+                    pending = pending[length:]
         finally:
             self.clunk(fid)
 
