@@ -71,6 +71,8 @@ class WorkspaceConfig:
     def describe(self):
         return {'profile': self.mode, 'cwd': self.cwd, 'execution_host': '9front guest',
                 'shell': 'rc',
+                'process_access': {'path': '/proc', 'scope': 'chosen guest identity, including processes outside Gerard',
+                                   'native': True, 'workspace_isolation': False},
                 'network_policy': 'inherited' if self.mode == 'full' else self.network_policy,
                 'audio_policy': 'inherited' if self.mode == 'full' else self.audio_policy,
                 'plumbing_policy': 'inherited' if self.mode == 'full' else self.plumbing_policy,

@@ -44,6 +44,9 @@ Bounded setup (`guest/workspace-setup.rc`) starts cropped `srvfs`/`exportfs -R`
 providers and a private RAMfs root. C opens those fds, clears the inherited mount
 table with `RFCNAMEG`, mounts selected trees with required `MCREATE` flags,
 creates private env/fd mounts and exposes only the actual inner rio service.
+It binds the native process device at `/proc` for libthread notes and normal
+application shutdown. Process access follows the guest identity and includes
+processes outside Gerard; this is not a workspace process-isolation boundary.
 It then applies a one-way `#c/drivers` mask (`chdev & |deM`), retaining pipes,
 environment, descriptor duplication and 9P mounting, while denying raw root,
 service/proc/console/mouse-driver reopening. Read-only providers enforce rights
@@ -801,3 +804,11 @@ startup header between its diagnostic separators. This diagnostic is separate
 from final assistant output. The shared backend's resolved default is descriptive
 metadata; conversation history is unchanged. Gerard refreshes the display after
 completed operations and backend changes. Unknown defaults remain labeled pending.
+
+For bounded network-on launches, webfs starts before the per-window rio
+attachment. Its daemon must not inherit `/mnt/wsys` or `/dev` bound to a command's
+window: those namespace references keep the window alive after the command
+exits. Only after webfs has mounted and passed its clone probe does `bounded()`
+attach the selected window and bind its devices. Full mode remains inherited.
+This uses native last-reference window lifetime rather than forcing window
+deletion on a PID's exit, which could delete windows still used by children.

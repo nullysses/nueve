@@ -360,7 +360,7 @@ class ResourceTools:
                 f"Guest plumbing: {workspace.plumbing()['selection']}; when enabled, /mnt/plumb shares the launching plumber and its routing rules. Sending a message is not proof that a destination opened, or that it opened in this workspace. "
                 "Audio is shared hardware: report actual device/write errors and bytes/status, not that someone heard sound. Do not capture audio merely to verify access. "
                 "Installed architecture link libraries are read-only in the guest namespace. Compile/link Plan 9 code with guest compilers through this workspace, not Debian commands. "
-                "There is no simple-commands-only or per-program allowlist for this workspace. "
+                "Native /proc is available for installed programs and libthread shutdown. Process inspection/control has guest-identity scope, including processes outside Gerard; do not target unrelated processes. There is no simple-commands-only or per-program allowlist for this workspace. "
                 "Installed programs, including graphical applications, may be run for the user's task within the selected namespace and runtime limits. "
                 "The legacy rio resource's new/cat restrictions apply only to that endpoint, not to workspace execution. "
                 "Use resource_write with the discovered workspace control path and a JSON message; workspace.run is not a tool name. "

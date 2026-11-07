@@ -226,17 +226,24 @@ bounded(char *window)
  if(bind("#c/null","/dev/null",MREPL)<0)fail("null device");
  if(bind("#i","/dev",MBEFORE)<0)fail("selected shared draw device");
  if(bind("/mnt/devread","/dev",MBEFORE)<0 || bind("/mnt/devwrite","/dev",MBEFORE)<0)fail("device projections");
- if(mount(ws,-1,"/mnt/wsys",MREPL,window)<0)fail("inner window namespace");
- close(ws);
- if(bind("/mnt/wsys","/dev",MBEFORE)<0)fail("inner window devices");
- /* One-way driver mask: retain pipes/env/dup and 9P mounts, not #/ #s #p #c #m. */
+ /* libthread uses /proc/PID/note to stop its other native processes on exit.
+  * Use the kernel process device directly: proxying ctl/note files would alter
+  * caller identity and process-control semantics. Access is guest-identity-wide. */
+ if(bind("#p","/proc",MREPL)<0)fail("native guest process device");
+ /* Mask new raw-device attaches; the selected /proc binding remains usable. */
  if(write(drivers,"chdev & |deM",12)!=12)fail("one-way device restrictions");
  close(drivers);
  if(putenv("wsys",cfg.wsys)<0 || putenv("home",cfg.cwd)<0 || putenv("path","/bin")<0 ||
  putenv("user",user)<0 || putenv("objtype",arch?arch:"amd64")<0 || putenv("cputype",arch?arch:"amd64")<0)
   fail("selected environment variables");free(arch);
  if(chdir(cfg.cwd)<0)fail("bounded working directory");
+ /* Background webfs must inherit only the selected service namespace, not
+  * a per-window rio attachment. Rio keeps windows until their last fid closes;
+  * starting webfs after this mount pins a dead program's window indefinitely. */
  if(cfg.network)startwebfs();
+ if(mount(ws,-1,"/mnt/wsys",MREPL,window)<0)fail("inner window namespace");
+ close(ws);
+ if(bind("/mnt/wsys","/dev",MBEFORE)<0)fail("inner window devices");
 }
 
 static void

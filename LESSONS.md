@@ -1909,3 +1909,54 @@ execution at `/sys/src/cmd/acme` or `/sys/src/cmd/rio` when installed; a Debian
 pathname or historical export is not evidence those guest sources exist. The
 workspace protocol regression test verifies the on/off record and retention;
 actual guest mounting and compiler/UI behavior still require guest validation.
+
+# 2026-11-06: Background services can retain a rio window after its program exits
+
+Rio deletes a window when the last filesystem reference is released, not merely
+when the `-pid` process exits. Its `fsyswalk` clones window references, and
+`wind.c:wclose` removes the window only when its reference count reaches zero.
+In Gerard, `bounded()` previously attached `/mnt/wsys` to the program's window,
+bound it onto `/dev`, then started native webfs. Even with stdio redirected to
+null and extra fds closed, a webfs server inherits that namespace and can keep
+the window attached. This is a namespace reference, not a missing rc/rio exit
+flag. It can affect native `window PROGRAM` and supervised Window launches when
+bounded guest networking is on.
+
+Start webfs after selecting the cropped filesystem/network environment but
+BEFORE the window-specific rio mount and `/dev` bind. Preserve the shared mount
+group needed to publish `/mnt/web`; changing to a private launcher namespace
+would hide webfs from the caller. The eventual webfs server receives its usual
+private namespace, with no program-window attachment. Do not add a process-exit
+poller that blindly deletes windows: live children and intentionally persistent
+text viewers can legitimately retain references.
+
+Sources inspected: `guest/workspace.c:bounded/startwebfs`, native startup helper
+tests, and upstream rio `fsys.c`/`wind.c`:
+https://github.com/9front/9front/blob/front/sys/src/cmd/rio/fsys.c
+https://github.com/9front/9front/blob/front/sys/src/cmd/rio/wind.c
+
+Regression command:
+`python3 -m unittest discover -s tests -p test_guest_webfs.py -v`.
+The test compiles the actual bounded namespace builder with simulated OS mount
+state, rejecting webfs startup after a window attachment. It covers network on,
+network off, full mode, and failed window mount; existing helper tests check
+stdio/extra-fd cleanup and startup failure. This establishes launch ordering,
+not visible rio deletion. QEMU and the 5645 service were unavailable during
+this investigation, so guest-native rebuild/visual verification remain pending.
+
+# 2026-11-06: Native libthread shutdown requires /proc
+
+The operator's outer `ps` snapshot showed Acme processes still present after
+Exit. The selected bounded workspace had no `/proc`. Installed
+`/sys/src/libthread/exit.c:threadexitsall` uses `postnote(PNPROC, pid, "threadint")`
+to stop peer processes. Hiding process control breaks native application exit,
+and surviving workers retain rio references. Short rc/sleep windows do not
+exercise this path and their successful deletion was insufficient validation.
+
+With explicit user approval, bounded setup now creates `/proc`, and `bounded()`
+binds `#p` directly before applying the raw-driver mask. Do not proxy process
+ctl/note writes through exportfs; native caller semantics matter. The selected
+guest identity can inspect/control other guest processes according to normal
+kernel permissions. Capabilities and instructions report this expanded process
+scope honestly; it is not workspace-only isolation. The filesystem/device
+projections and inner rio identity remain as selected.

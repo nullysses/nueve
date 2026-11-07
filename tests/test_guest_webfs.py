@@ -86,3 +86,82 @@ int main(int argc,char **argv){int outcome;if(argc!=2)return 9;scenario=atoi(arg
                 self.assertEqual(result['outcome'],1);self.assertIn(message,result['error'])
                 self.assertLessEqual(result['waited'],1)
                 self.assertEqual(result['killed'],1 if case==4 else 0)
+
+class NativeWindowNamespaceTests(unittest.TestCase):
+    """Exercise the real namespace builder with simulated Plan 9 mount state."""
+    def test_persistent_webfs_inherits_no_program_window(self):
+        cc=shutil.which('cc')
+        if not cc:self.skipTest('host C compiler required')
+        source=(ROOT/'guest/workspace.c').read_text()
+        builder=source[source.index('static void\nbounded('):source.index('static void\nloadprivate(')]
+        harness=r'''
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define nil NULL
+#define ORDWR 2
+#define OWRITE 1
+#define OCEXEC 32
+#define MREPL 0
+#define MCREATE 4
+#define MBEFORE 8
+#define AEXIST 0
+#define RFCNAMEG 1
+#define RFCENVG 2
+#define RFREND 4
+#define nelem(a) (sizeof(a)/sizeof((a)[0]))
+#define snprint snprintf
+#define putenv(a,b) (0)
+#define getenv fakegetenv
+struct { char *profile,*cwd,*wsys; int network; } cfg;
+static int attached,webstarted,windowbound,wsclosed,scenario,procavailable;
+static void fail(const char *s){fprintf(stderr,"%s\n",s);exit(1);}
+#define sysfatal fail
+static char *fakegetenv(const char *s){(void)s;return strdup("amd64");}
+static char *getuser(void){return "glenda";}
+static void path(char *s,int n,char *v){snprintf(s,n,"/private/%s",v);}
+static int readfile(char *p,char *out,int n){(void)p;snprintf(out,n,"/ /srv/root\n/work /srv/work\n");return strlen(out);}
+static int tokenize(char *s,char **v,int n){int i=0;char *t=strtok(s," ");while(t && i<n){v[i++]=t;t=strtok(NULL," ");}return i;}
+static int open(const char *p,int f){(void)f;return !strcmp(p,cfg.wsys)?99:42;}
+static int close(int fd){if(fd==99)wsclosed=1;return 0;}
+static int create(const char *p,int f,int m){(void)p;(void)f;(void)m;return 42;}
+static int rfork(int f){(void)f;attached=0;return 0;}
+static int mount(int fd,int afd,char *dst,int mode,char *aname){
+ (void)afd;(void)mode;
+ if(!strcmp(dst,"/mnt/wsys")){
+  if(fd!=99 || wsclosed || strcmp(aname,"23"))fail("wrong window attachment");
+  if(cfg.network && !webstarted)fail("webfs will inherit window reference");
+  attached=1;if(scenario==3)return -1;
+ }
+ return 0;
+}
+static int bind(const char *src,const char *dst,int flags){(void)flags;
+ if(!strcmp(src,"#p") && !strcmp(dst,"/proc"))procavailable=1;
+ if(!strcmp(src,"/mnt/wsys") && !strcmp(dst,"/dev")){if(!attached)fail("missing window mount");windowbound=1;}
+ return 0;
+}
+static int unmount(void *src,const char *dst){(void)src;(void)dst;return 0;}
+static int access(const char *s,int mode){(void)s;(void)mode;return -1;}
+static int write(int fd,const char *s,int n){(void)fd;(void)s;if(!procavailable)fail("masked drivers before native proc binding");return n;}
+static int chdir(const char *s){(void)s;return 0;}
+static void startwebfs(void){if(attached)fail("background server pins program window");webstarted++;}
+'''
+        main=r'''
+int main(int argc,char **argv){
+ if(argc!=2)return 9;scenario=atoi(argv[1]);
+ cfg.profile=scenario==2?"full":"bounded";cfg.cwd="/work";cfg.wsys="/srv/rio.glenda.123";cfg.network=scenario!=0;
+ bounded("23");
+ if(scenario==2)return (attached || webstarted || windowbound)?2:0;
+ if(!attached || !windowbound || !wsclosed || !procavailable)return 3;
+ return webstarted!=(scenario==0?0:1)?4:0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            base=Path(directory);(base/'test.c').write_text(harness+builder+main)
+            subprocess.run([cc,str(base/'test.c'),'-o',str(base/'test')],check=True,capture_output=True)
+            for scenario in (0,1,2):
+                result=subprocess.run([str(base/'test'),str(scenario)],capture_output=True,text=True)
+                self.assertEqual(result.returncode,0,result.stderr)
+            result=subprocess.run([str(base/'test'),'3'],capture_output=True,text=True)
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn('inner window namespace',result.stderr)

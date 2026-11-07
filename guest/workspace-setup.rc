@@ -14,7 +14,7 @@ if(! ~ $status '')
 ramfs -S $prefix.root -m $root
 if(! ~ $status '')
 	exit ramfs
-mkdir -p $root/bin $root/rc $root/lib $root/sys $root/sys/man $root/sys/src $root/sys/games/lib $root/sys/include $root/sys/lib $root/amd64/include $root/386/include $root/amd64/lib $root/386/lib $root/mnt/wsys $root/mnt/devread $root/mnt/devwrite $root/mnt/bootstrap $root/n $root/dev $root/env $root/fd $root/srv $root/tmp $root^$gerard_cwd
+mkdir -p $root/bin $root/rc $root/lib $root/sys $root/sys/man $root/sys/src $root/sys/games/lib $root/sys/include $root/sys/lib $root/amd64/include $root/386/include $root/amd64/lib $root/386/lib $root/mnt/wsys $root/mnt/devread $root/mnt/devwrite $root/mnt/bootstrap $root/n $root/proc $root/dev $root/env $root/fd $root/srv $root/tmp $root^$gerard_cwd
 if(! ~ $status '')
 	exit directories
 echo / /srv/$prefix.root > $base/mounts

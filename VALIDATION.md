@@ -1613,3 +1613,97 @@ All eight `test_guest_mount.py` tests passed, including live FUSE mount-loss and
 host-fallback protections. `git diff --check` passed. Restarted the host launcher
 to activate the bridge; actual guest directory readback awaits reconnection.
 Linux inotify-instance exhaustion is separate from this directory-listing cap.
+
+### Windows retained after application exit — 2026-11-06
+
+Source investigation found that bounded network-on launches started a background
+webfs after mounting `/mnt/wsys` and binding `/dev` to the command's window.
+Closing descriptors alone does not drop an inherited mount; upstream rio
+`wind.c:wclose` deletes only on last reference. Moved webfs startup ahead of the
+window-specific mount/bind, preserving its selected networking, namespace-shared
+mount publication, probe and descriptor cleanup. Full mode is unchanged.
+
+Four `test_guest_webfs.py` tests passed, including a new host-compiled test of
+the actual native `bounded()` builder against mocked OS mount state: network
+on/off, full inheritance, and failed window attachment. All 33 workspace tests
+passed; `git diff --check` passed. No full-suite rerun: the documented pre-existing
+Markdown-parser crash is unrelated to these native namespace changes. No model
+inference was used. Live 5645 inspection returned connection refused and host
+process inspection found no QEMU, so guest compilation and real window-lifetime
+confirmation were unavailable. This is a source-supported fix with simulated
+regression evidence, not yet confirmation of the user's graphical symptom.
+
+Next native validation: build a new workspace with networking on; run
+`window rc -c 'sleep 2'` in its human shell and launch an equivalent short
+command via the workspace Window mode. Confirm the new window appears and then
+its ID disappears from that same rio's `/mnt/wsys/wsys`, while existing windows
+remain. Repeat with networking off and verify `/mnt/web/clone` remains usable
+when networking is on. Test exit of a real interactive application separately;
+do not delete windows still owned by live children or intentional text viewers.
+
+### Follow-up: application windows still retained — 2026-11-06
+
+The user reported that the webfs-ordering change did not resolve their symptom.
+Live 5645 conversation 1 identified bounded workspace
+`5d8307feb1ede5b41a720e1d749e57af`, inner rio `/srv/rio.glenda.550`, networking
+on. Through its existing 9P workspace executor, native
+`window rc -c 'echo lifecycle-proof; sleep 2'` exited and left no new window.
+Supervised `echo supervised-lifecycle-proof; sleep 2` ran as PID897, window6,
+exited successfully; later enumeration of that same rio showed window6 absent.
+A test-owned stats launch (PID969/window7) failed with `stats ...: sysname`
+before cancellation; independent `test -d` reported its window removed. This is
+failure cleanup evidence, not successful graphical stats validation.
+
+The existing Acme window4 remained, and its console snapshot contained
+`child: can't mount /dev/cons: permission denied`. Installed Acme source locates
+this at `exec.c`'s failed `fsysmount` call; it is not proof that Acme itself
+exited. User confirmed the last test used Acme's Exit command and that other
+applications also leave windows. Installed `/sys/src/lib9p/post.c` confirms its
+server forks with RFNAMEG, consistent with private webfs server namespaces.
+No unrelated window or application was killed. Requested an operator `ps`
+snapshot from the outer namespace because `/proc` is absent in bounded mode.
+The real-application exit symptom remains unresolved; successful short-window
+checks must not be presented as a completed repair of it.
+
+### Restore native process control — 2026-11-06
+
+User approved guest-identity-wide `/proc` access after the surviving-Acme process
+snapshot and installed libthread shutdown-source inspection. Added native `#p`
+binding before the driver mask, a scratch `/proc` mountpoint, and explicit host
+capability/instruction metadata. The native namespace harness now checks that
+process access is installed before masking and remains present at completion.
+Four native-webfs/namespace tests and 33 workspace tests passed; Python
+compilation and `git diff --check` passed. Started an isolated echo-backend test
+server on 5690 and requested a fresh native guest build/workspace. Real Acme
+Exit, peer-process termination and window disappearance remain pending; existing
+workspaces are not retroactively changed.
+
+### Live native libthread shutdown after /proc restoration — 2026-11-06
+
+Fresh echo test conversation 1 on 5690, workspace
+`a5d891ae770e30682488396a42e5b93f`, inner `/srv/rio.glenda.1518`, has native
+`/proc` and networking on. Guest `ls /proc/1` and `ps` worked. Compiled a
+small native Plan 9 program with `6c`/`6l`: threadmain starts a proccreate worker
+sleeping for 60 seconds, sleeps 200 ms, then calls threadexitsall(nil). Both
+capture PID1729 and window PID1738/window2 exited successfully in under a second.
+Independent subsequent `ps | grep nt1518` returned no matching processes,
+`test -d /mnt/wsys/wsys/2` reported removed, and `/mnt/web/clone` remained
+available. This verifies real native multithread shutdown and window filesystem
+lifetime; no pixels or human graphical interaction were inferred from it.
+Launched test Acme PID1758/window3, job `390ad0524b3e8c54b2bf3b9347c723cb`,
+and requested human Exit to verify the reported application path separately.
+That result is pending. Echo intentionally offers no visual-input capability.
+
+### Acme Exit confirmed with native /proc — 2026-11-06
+
+Human confirmed that Acme's Exit removed the entire new window in the echo test
+workspace. Independent 9P job inspection recorded PID1758/window3 as exited with
+empty exit status. A subsequent guest command reported `window-removed` for
+`/mnt/wsys/wsys/3` and `process-exited` for `/proc/1758`; `ps | grep acme` showed
+only the three older Acme workers (1377/1379/1381) from the previous workspace.
+Those unrelated old processes were left untouched. The normal 5645 server's
+`workspace.c` and `workspace-setup.rc` assets exactly matched the tested sources;
+new normal-launcher workspaces will rebuild the fix. Existing workspaces are
+unchanged. Cleaned only the three test-owned `.nt1518` source/object/program
+files via guest execution. This validates human Acme Exit plus independent
+process/window removal, not live model inference or every installed program.

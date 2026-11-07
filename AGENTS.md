@@ -120,6 +120,8 @@ before changing transport, backend, startup, or guest integration. Read
   Preserve the frozen per-conversation choice through reset/backend switching.
   Model resource calls cannot enable it. Network-on exposes guest networking,
   including private destinations; host web-tool filters apply only to those tools.
+- Start native webfs before attaching a command-specific rio window; background
+  services must not inherit that window mount or retain its console descriptors.
 - Network-on bounded launches auto-mount native webfs at `/mnt/web` after
   selecting the cropped namespace. Do not substitute an outer authenticated
   webfs mount or retain command capture fds in its server process.
@@ -130,6 +132,9 @@ before changing transport, backend, startup, or guest integration. Read
   controller waits for rio so the caller cannot draw a shell prompt over it.
 - Resolve the actual new nested rio service from readiness. The prototype uses
   coordinated native windows, not embedded panes. Do not reuse historical IDs.
+- Keep native `#p` bound at `/proc` before masking new raw-device attaches.
+  Libthread shutdown needs process notes; hiding `/proc` leaves application
+  workers/windows alive. This access is guest-identity-wide, not workspace-only.
 - Bounded means cropped filesystem exports and masked raw drivers, not hostile
   graphics/process isolation. Native draw/process-control semantics remain;
   full mode deliberately inherits the chosen guest identity's resources.

@@ -328,7 +328,9 @@ Debian permissions. Full mode inherits the chosen guest identity’s existing
 resources, including devices and services, and accepts no misleading filters.
 It still executes **inside 9front**, never as a Debian shell.
 
-**Limits of isolation:** native rio shares the kernel draw device; native window
+**Limits of isolation:** native `/proc` supports process inspection/control and
+libthread shutdown with the chosen guest identity’s rights, including processes
+outside Gerard. Native rio shares the kernel draw device; native window
 process-control semantics are retained. This is not adversarial graphical or
 process isolation. Job limits supervise owned rc note groups, not every process
 in the guest. Programs that detach or launch through rio may outlive their
@@ -1533,3 +1535,10 @@ leave the working loop according to the normal client state. It is an activity
 illustration, not a tool-use indicator. Artwork loads once from the host's
 read-only `mascot.bgr` asset; an unavailable asset falls back to a text label.
 The host needs the new asset manifest and Gerard must be rebuilt/relaunched.
+
+Window lifetime follows rio's native filesystem references. Bounded network-on
+launches start webfs before attaching the program's window so the background
+server cannot retain that window after the application exits. This change needs
+a rebuilt guest executor and a new Gerard workspace; existing workspaces keep
+their previous executable and service namespaces. Windows intentionally retained
+by live children or text-display helpers still remain under human control.
